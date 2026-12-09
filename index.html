@@ -898,7 +898,11 @@ const afterLog=()=>{save('Log');renderStats();renderTrackers()};
 
 /* ===================== actions ===================== */
 const task=id=>S.tasks.find(t=>t.id===id);
-function moveTask(id,q){const t=task(id);if(t&&t.quadrant!==q){t.quadrant=q;afterTasks()}}
+// Where a task sits on screen: its list (backlog or quadrant) and its position in it. null = hidden by filters.
+function spot(id){const t=task(id);if(!t||!passes(t))return null;return t.quadrant+':'+S.tasks.filter(x=>x.quadrant===t.quadrant&&passes(x)).sort(taskSort).findIndex(x=>x.id===id)}
+// Apply an edit; if it made the task jump somewhere else, close its edit panel.
+function changeTask(id,fn){const t=task(id);if(!t)return;const was=spot(id);fn(t);if(S.openTask===id&&spot(id)!==was)S.openTask=null;afterTasks()}
+function moveTask(id,q){const t=task(id);if(t&&t.quadrant!==q)changeTask(id,t=>{t.quadrant=q})}
 const ACT={
   signin:signIn, settings:openSettings, disconnect,
   closeSettings(){$('settings').hidden=true},
@@ -921,7 +925,7 @@ const ACT={
   fdue(el){S.ui.due=el.dataset.v;saveUi();renderTasks()},
   openTask(el){S.openTask=S.openTask===el.dataset.id?null:el.dataset.id;renderTasks()},
   moveTask(el){moveTask(el.dataset.id,el.dataset.v)},
-  setCat(el){const t=task(el.dataset.id);if(t&&t.category!==el.dataset.v){t.category=el.dataset.v;afterTasks()}},
+  setCat(el){const t=task(el.dataset.id),v=el.dataset.v;if(t&&t.category!==v)changeTask(t.id,t=>{t.category=v})},
   delTask(el){S.tasks=S.tasks.filter(t=>t.id!==el.dataset.id);S.openTask=null;afterTasks()},
   read(el){const l=logOf(S.trackDate,true);l.reading=Math.max(0,(l.reading||0)+Number(el.dataset.v));afterLog()},
   water(el){const l=logOf(S.trackDate,true);l.water=Math.max(0,(l.water||0)+Number(el.dataset.v));afterLog()},
@@ -944,7 +948,7 @@ function afterSettings(redraw){
 }
 const CHG={
   toggleTask(el){const t=task(el.dataset.id);if(!t)return;t.done=el.checked;t.completed=t.done?S.today:'';afterTasks()},
-  editTask(el){const t=task(el.dataset.id);if(!t)return;const v=el.value.trim();if(el.dataset.f==='title'&&!v){el.value=t.title;return}t[el.dataset.f]=v;afterTasks()},
+  editTask(el){const t=task(el.dataset.id);if(!t)return;const v=el.value.trim();if(el.dataset.f==='title'&&!v){el.value=t.title;return}const f=el.dataset.f;changeTask(t.id,t=>{t[f]=v})},
   calOn(el){S.settings.calendars[el.dataset.id]=el.checked;save('Settings');refreshAll('cal')},
   name(el){S.settings.name=el.value.trim();save('Settings');renderHello()},
   goal(el){const n=Math.round(Number(el.value));if(n>0){S.settings.goals[el.dataset.f]=n;save('Settings');renderStats();renderTrackers()}},
