@@ -1,4 +1,4 @@
-# My Day dashboard: setup guide
+# Daybook: setup guide
 
 One file (`index.html`), hosted free on GitHub Pages. No Vercel, no server, nothing to install.
 
