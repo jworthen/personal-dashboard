@@ -369,7 +369,7 @@ const DEFAULTS=()=>({
 const TABS={
   Tasks:['id','title','category','due','quadrant','done','created','completed'],
   Notes:['id','type','text','created'],
-  Log:['date','reading','journal','water','jobsearch','teeth_am','teeth_pm','shower','walks'],
+  Log:['date','reading','journal','water','jobsearch','teeth_am','teeth_pm','shower','walks','assets'],
   Focus:['date','focus'],
   Settings:['key','value']
 };
@@ -381,7 +381,7 @@ const QUADS=[
 ];
 const TR=[
   {k:'reading',name:'Reading',color:'lav'},{k:'journal',name:'Journaling',color:'pink'},{k:'water',name:'Water',color:'blue'},{k:'walks',name:'Walks',color:'mint'},
-  {k:'jobsearch',name:'Job search',color:'yellow'},{k:'teeth',name:'Brush teeth',color:'lav'},{k:'shower',name:'Shower',color:'coral'}
+  {k:'jobsearch',name:'Job search',color:'yellow'},{k:'teeth',name:'Brush teeth',color:'lav'},{k:'shower',name:'Shower',color:'coral'},{k:'assets',name:'SBQ assets',color:'pink'}
 ];
 const S={
   mode:LS.get('mode','demo'), today:ymd(new Date()),
@@ -400,7 +400,7 @@ const saveUi=()=>LS.set('ui',S.ui);
 function toRows(tab){
   if(tab==='Tasks')return S.tasks.map(t=>[t.id,t.title,t.category,t.due||'',t.quadrant,t.done?'TRUE':'FALSE',t.created||'',t.completed||'']);
   if(tab==='Notes')return S.notes.map(n=>[n.id,n.type,n.text,n.created||'']);
-  if(tab==='Log')return Object.keys(S.log).sort().map(d=>{const l=S.log[d];return [d,l.reading??'',l.journal?'TRUE':'FALSE',l.water??'',l.jobsearch?'TRUE':'FALSE',l.teeth_am?'TRUE':'FALSE',l.teeth_pm?'TRUE':'FALSE',l.shower?'TRUE':'FALSE',l.walks??'']});
+  if(tab==='Log')return Object.keys(S.log).sort().map(d=>{const l=S.log[d];return [d,l.reading??'',l.journal?'TRUE':'FALSE',l.water??'',l.jobsearch?'TRUE':'FALSE',l.teeth_am?'TRUE':'FALSE',l.teeth_pm?'TRUE':'FALSE',l.shower?'TRUE':'FALSE',l.walks??'',l.assets==null?'':l.assets?'TRUE':'FALSE']});
   if(tab==='Focus')return Object.keys(S.focus).sort().map(d=>[d,S.focus[d]]);
   if(tab==='Settings')return Object.keys(S.settings).map(k=>[k,JSON.stringify(S.settings[k])]);
   return [];
@@ -417,7 +417,7 @@ function fromRows(tab,rows){
   }else if(tab==='Notes'){
     S.notes=rows.filter(r=>r&&(r[2]||'').trim()).map(r=>{if(!r[0])fixed=true;return {id:r[0]||uid(),type:['note','link','action'].includes(r[1])?r[1]:'note',text:String(r[2]),created:r[3]||S.today}});
   }else if(tab==='Log'){
-    S.log={};rows.forEach(r=>{const d=cleanDate(r&&r[0]);if(d)S.log[d]={reading:num(r[1]),journal:truthy(r[2]),water:num(r[3]),jobsearch:truthy(r[4]),teeth_am:truthy(r[5]),teeth_pm:truthy(r[6]),shower:truthy(r[7]),walks:num(r[8])}});
+    S.log={};rows.forEach(r=>{const d=cleanDate(r&&r[0]);if(d)S.log[d]={reading:num(r[1]),journal:truthy(r[2]),water:num(r[3]),jobsearch:truthy(r[4]),teeth_am:truthy(r[5]),teeth_pm:truthy(r[6]),shower:truthy(r[7]),walks:num(r[8]),assets:r[9]==null||r[9]===''?null:truthy(r[9])}});
   }else if(tab==='Focus'){
     S.focus={};rows.forEach(r=>{const d=cleanDate(r&&r[0]);if(d&&r[1])S.focus[d]=String(r[1])});
   }else if(tab==='Settings'){
@@ -643,19 +643,24 @@ function feedTasks(b){
   return S.tasks.filter(t=>!t.done&&cats.includes(t.category.toLowerCase())).sort((a,b)=>(rank[a.quadrant]-rank[b.quadrant])||taskSort(a,b)).slice(0,2);
 }
 const goals=()=>Object.assign({water:8,reading:20,walks:2},S.settings.goals);
-function logOf(d,make){if(!S.log[d]&&make)S.log[d]={reading:null,journal:false,water:null,jobsearch:false,teeth_am:false,teeth_pm:false,shower:false,walks:null};return S.log[d]}
+function logOf(d,make){if(!S.log[d]&&make)S.log[d]={reading:null,journal:false,water:null,jobsearch:false,teeth_am:false,teeth_pm:false,shower:false,walks:null,assets:null};return S.log[d]}
 // level: null = no entry, 0 = not done, 1 = partly, 2 = done
 function level(k,d){
   const l=S.log[d],g=goals();if(!l)return null;
   if(k==='reading')return l.reading==null?null:l.reading>=g.reading?2:l.reading>0?1:0;
   if(k==='water')return l.water==null?null:l.water>=g.water?2:l.water>0?1:0;
   if(k==='walks')return l.walks==null?null:l.walks>=g.walks?2:l.walks>0?1:0;
+  if(k==='assets')return l.assets==null?null:l.assets?2:0;
   if(k==='teeth')return (l.teeth_am?1:0)+(l.teeth_pm?1:0);
   return l[k]?2:0;
 }
+// A tracker added after the others only counts toward the score from the first day it was logged.
+function since(k){const ds=Object.keys(S.log).filter(d=>S.log[d][k]!=null).sort();return ds[0]||S.today}
 function dayScore(d){
-  const wd=pd(d).getDay()%6!==0&&!isOff(d),l=S.log[d]||{},g=goals();let hit=0,poss=7;
-  if((l.reading||0)>=g.reading)hit++; if(l.journal)hit++; if((l.water||0)>=g.water)hit++; if((l.walks||0)>=g.walks)hit++;
+  const wd=pd(d).getDay()%6!==0&&!isOff(d),l=S.log[d]||{},g=goals();let hit=0,poss=6;
+  if(d>=since('walks')){poss++;if((l.walks||0)>=g.walks)hit++}
+  if(d>=since('assets')){poss++;if(l.assets)hit++}
+  if((l.reading||0)>=g.reading)hit++; if(l.journal)hit++; if((l.water||0)>=g.water)hit++;
   if(l.teeth_am)hit++; if(l.teeth_pm)hit++; if(l.shower)hit++;
   if(wd){poss++;if(l.jobsearch)hit++}
   return [hit,poss];
@@ -840,6 +845,7 @@ function renderTrackers(){
     <div class="line"><span class="name">Job search</span>${tog('jobsearch','Done')}<span class="meta">weekdays</span></div>
     <div class="line"><span class="name">Brush teeth</span>${tog('teeth_am','Morning')}${tog('teeth_pm','Evening')}</div>
     <div class="line"><span class="name">Shower</span>${tog('shower','Done')}</div>
+    <div class="line"><span class="name">SBQ asset library</span>${tog('assets','Done')}</div>
   </div>`;
   // history
   const wk=S.ui.trackRange==='week',days=[];
@@ -1058,8 +1064,8 @@ function seedDemo(){
     T('Sign the field trip form','Claire',0,'do'),T('RSVP to the guild potluck','Personal',5,'delegate'),T('Sort the junk drawer','Household',null,'drop')];
   S.notes=[{id:uid(),type:'note',text:'Ask about swapping the Thursday meeting time',created:d(0)},{id:uid(),type:'action',text:'Book the oil change',created:d(-1)},{id:uid(),type:'link',text:'https://www.example.com/sheet-pan-dinners',created:d(-1)}];
   S.log={};S.focus={};
-  for(let i=9;i>=1;i--)S.log[d(-i)]={reading:[25,0,30,20,10,40,0,20,15][i-1],journal:i%3!==0,water:[8,6,8,5,8,7,4,8,6][i-1],jobsearch:i%2===0,teeth_am:true,teeth_pm:i%4!==0,shower:i%2===1,walks:[2,1,2,2,0,1,2,1,2][i-1]};
-  S.log[d(0)]={reading:10,journal:false,water:3,jobsearch:false,teeth_am:true,teeth_pm:false,shower:true,walks:1};
+  for(let i=9;i>=1;i--)S.log[d(-i)]={reading:[25,0,30,20,10,40,0,20,15][i-1],journal:i%3!==0,water:[8,6,8,5,8,7,4,8,6][i-1],jobsearch:i%2===0,teeth_am:true,teeth_pm:i%4!==0,shower:i%2===1,walks:[2,1,2,2,0,1,2,1,2][i-1],assets:i%3===1};
+  S.log[d(0)]={reading:10,journal:false,water:3,jobsearch:false,teeth_am:true,teeth_pm:false,shower:true,walks:1,assets:false};
 }
 
 /* ===================== boot ===================== */
