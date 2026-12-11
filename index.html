@@ -156,14 +156,16 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
 /* ---------- trackers ---------- */
 .trk{display:grid;gap:8px}
 .trk .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.trk .name{font-weight:700;flex:0 0 90px}
+.trk .name{font-weight:700;flex:0 0 132px;white-space:nowrap}
+#trackBody{container-type:inline-size}
+@container (max-width:350px){.trk .name{flex-basis:92px;white-space:normal}} /* narrow card: let the long label wrap instead of the buttons */
 .trk .val{font:600 17px var(--display);min-width:54px;white-space:nowrap}
 .tog{border:1.5px solid var(--rule);background:#FFFDFE;border-radius:999px;padding:4px 12px;font-weight:700;color:var(--muted)}
 .tog[aria-pressed=true]{background:var(--t-mint);border-color:var(--mint);color:var(--mint-d)}
 .step{width:32px;height:32px;border-radius:50%;border:1.5px solid var(--rule);background:#FFFDFE;font-weight:800}
 .step:hover,.tog:hover{border-color:var(--pink)}
-.drops{display:flex;gap:3px}
-.drops i{width:10px;height:14px;border-radius:50% 50% 50% 50%/62% 62% 38% 38%;background:var(--t-blue)}
+.drops{display:flex;gap:3px;flex:0 1 auto;min-width:0}
+.drops i{flex:0 1 10px;min-width:4px;height:14px;border-radius:50% 50% 50% 50%/62% 62% 38% 38%;background:var(--t-blue)}
 .drops i.on{background:var(--blue)}
 .drops.walk i{width:13px;height:13px;border-radius:50%;background:var(--t-mint)}
 .drops.walk i.on{background:var(--mint)}
