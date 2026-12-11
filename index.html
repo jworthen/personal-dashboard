@@ -189,6 +189,7 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
 .note{background:#FFFDFE;border:1px solid var(--rule);border-radius:12px;padding:7px 10px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
 .note .n-t{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
 .note .n-a{display:flex;gap:4px;margin-left:auto}
+#planner .task .row{cursor:default}
 
 /* ---------- settings ---------- */
 #settings{position:fixed;inset:0 0 0 auto;width:min(480px,100%);background:var(--card);border-left:1px solid var(--rule);padding:18px;overflow:auto;z-index:20;box-shadow:-8px 0 30px rgba(64,62,82,.08)}
@@ -274,6 +275,12 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
         <button class="icon-btn" data-act="refresh" data-what="data">↻ Refresh</button>
         <button class="icon-btn" data-act="collapse" data-id="track">Hide</button></div>
       <div class="card-b" id="trackBody"></div>
+    </section>
+    <section class="card" id="planner" data-tabs="today">
+      <div class="card-h"><h2>SBQ planner</h2><span class="upd">view only</span>
+        <button class="icon-btn" data-act="plannerRefresh">↻ Refresh</button>
+        <button class="icon-btn" data-act="collapse" data-id="planner">Hide</button></div>
+      <div class="card-b" id="plannerBody"></div>
     </section>
     <section class="card" id="notes" data-tabs="notes">
       <div class="card-h"><h2>Notes</h2><span class="upd"></span>
@@ -835,6 +842,40 @@ function renderTrackers(){
   $('trackBody').innerHTML=h;
 }
 
+/* ===================== SBQ planner (view only) =====================
+   The TaskScheduler app lives on this same site, so the browser lets this page read what it
+   last saved on this device. Nothing here writes to the planner or to Trello. */
+const PLANNER_URL='https://jworthen.github.io/TaskScheduler/';
+function plannerTasks(){
+  let c;try{c=JSON.parse(localStorage.getItem('ts_trello_cache')||'null')}catch(e){c=null}
+  if(!c||!Array.isArray(c.tasks))return null;
+  const proj={};(c.projects||[]).forEach(p=>{if(p)proj[p.id]=p.name});
+  const meta=id=>{try{return JSON.parse(localStorage.getItem('ts_sched_'+id)||'{}')||{}}catch(e){return {}}};
+  const ms=v=>{const n=v?+new Date(v):NaN;return isFinite(n)?n:null};
+  const t0=+sod(new Date()),t1=t0+864e5,wk=t0+8*864e5,rank={high:0,medium:1,low:2},out=[];
+  c.tasks.forEach(t=>{
+    if(!t||t.completed)return;
+    const m=meta(t.id),st=ms(m.scheduledStart),due=ms(t.dueDate),pr=m.priority||t.priority;
+    let g,sort,label,cls='';
+    if((m.status||t.status)==='active'){g=0;sort=st??9e15;label='in progress';cls='today'}
+    else if(st!=null&&st>=t0&&st<t1){g=1;sort=st;label='today '+fmtClock(st);cls='today'}
+    else if(due!=null&&due<t0){g=2;sort=(rank[pr]??1)*1e15+due;label='overdue · '+fmtShort(new Date(due));cls='over'}
+    else if(due!=null&&due<wk){g=3;sort=due;label=due<t1?'due today':'due '+new Date(due).toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})}
+    else return;
+    out.push({g,sort,label,cls,name:String(t.name||'(untitled)'),proj:String(proj[t.projectId]||'')});
+  });
+  return out.sort((a,b)=>a.g-b.g||a.sort-b.sort);
+}
+function renderPlanner(){
+  const list=plannerTasks(),open=`<a class="btn sm" href="${PLANNER_URL}" target="_blank" rel="noopener">Open planner</a>`,N=5;
+  let h;
+  if(!list)h=empty('Open your SBQ planner once in this browser, and its top tasks will show up here.',true);
+  else if(!list.length)h=empty('Nothing in progress, scheduled today, overdue, or due this week.',true);
+  else h=`<ul class="tasklist">${list.slice(0,N).map(t=>`<li class="task"><div class="row"><span class="t-title">${esc(t.name)}</span>${t.proj?`<span class="tag t-pink">${esc(t.proj)}</span>`:''}<span class="due ${t.cls}">${esc(t.label)}</span></div></li>`).join('')}</ul>`;
+  const more=list&&list.length>N?`<span class="meta">${list.length-N} more in the planner</span>`:'';
+  $('plannerBody').innerHTML=h+`<div class="pills" style="margin-top:8px">${open}${more}</div><div class="meta" style="margin-top:6px">Shows what the planner last loaded on this device.</div>`;
+}
+
 /* ===================== render: notes ===================== */
 const NT={note:'Note',link:'Link',action:'Next action'};
 function renderNotes(){
@@ -885,7 +926,7 @@ function renderSettings(){
 function renderAll(){
   document.querySelectorAll('.card').forEach(c=>{const on=S.ui.collapsed.includes(c.id);c.classList.toggle('collapsed',on);const b=c.querySelector('[data-act=collapse]');if(b){b.textContent=on?'Show':'Hide';b.setAttribute('aria-expanded',String(!on))}});
   document.querySelectorAll('.tabs button').forEach(b=>b.dataset.tab===document.body.dataset.tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
-  renderTop();renderSchedule();renderMini();renderTasks();renderTrackers();renderNotes();setSync();
+  renderTop();renderSchedule();renderMini();renderTasks();renderTrackers();renderPlanner();renderNotes();setSync();
   if(!$('banner').querySelector('[role=alert]'))banner('');
 }
 const afterTasks=()=>{save('Tasks');renderTop();renderSchedule();renderMini();renderTasks()};
@@ -905,6 +946,7 @@ function changeTask(id,fn){const t=task(id);if(!t)return;const was=spot(id);fn(t
 function moveTask(id,q){const t=task(id);if(t&&t.quadrant!==q)changeTask(id,t=>{t.quadrant=q})}
 const ACT={
   signin:signIn, settings:openSettings, disconnect,
+  plannerRefresh(){renderPlanner()},
   closeSettings(){$('settings').hidden=true},
   saveCid(){LS.set('clientId',$('cidIn').value.trim());renderSettings();banner('')},
   refresh(el){refreshAll(el.dataset.what)},
@@ -1015,12 +1057,13 @@ function boot(){
   setInterval(()=>{ // every minute: move the "now" marker, roll the date over at midnight
     const t=ymd(new Date());
     if(t!==S.today){if(S.trackDate===S.today)S.trackDate=t;S.today=t;S.editFocus=false;renderAll();refreshAll()}
-    else{renderHello();renderSchedule();renderMini();renderStats()}
+    else{renderHello();renderSchedule();renderMini();renderStats();renderPlanner()}
     autoRenew();
   },60000);
   setInterval(()=>{if(!document.hidden)refreshAll()},5*60000); // every 5 minutes
   let last=Date.now();
   document.addEventListener('visibilitychange',()=>{if(document.hidden)return;autoRenew();if(Date.now()-last>60000){last=Date.now();if(tokenOk())refreshAll()}});
+  window.addEventListener('storage',e=>{if(e.key&&e.key.indexOf('ts_')===0)renderPlanner()}); // planner open in another tab: update live
   window.addEventListener('beforeunload',()=>{if(dirty.size&&tokenOk())flush()});
 }
 boot();
