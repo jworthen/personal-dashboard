@@ -664,6 +664,22 @@ function weekStart(){const t=pd(S.today);return addDays(t,-((t.getDay()+6)%7))}
 function weekScore(){let h=0,p=0;for(let d=weekStart();ymd(d)<=S.today;d=addDays(d,1)){const [a,b]=dayScore(ymd(d));h+=a;p+=b}return p?Math.round(100*h/p):0}
 function streak(k){let n=0,d=pd(S.today);if(!(S.log[S.today]||{})[k])d=addDays(d,-1);while((S.log[ymd(d)]||{})[k]){n++;d=addDays(d,-1)}return n}
 
+/* ===================== daily intentions ===================== */
+const INTENTIONS=[
+  'One thing at a time.','I can do hard things gently.','Progress over perfect.','I am allowed to rest.',
+  'What I get done today is enough.','Start small, then keep going.','I will be kind to the person doing my to-do list.',
+  'Slow is still forward.','I choose what matters and let the rest wait.','Breathe first, then begin.','I can ask for help.',
+  'Finish one small thing.','My pace is the right pace.','Make something, even something tiny.','Notice one good thing today.',
+  'I don\'t have to earn a break.','Do the next right thing.','Be where my feet are.','Curious, not critical.',
+  'Done is kinder than perfect.','I will leave room for joy.','Water, daylight, one deep breath.','I can begin again at any hour.',
+  'Protect the quiet parts of today.','Small stitches hold big things together.','I will say no to one thing so I can say yes to another.',
+  'Gentle with myself, steady with my work.','Let today be simple.','I trust myself to figure it out.','Move my body, rest my mind.',
+  'One piece at a time makes the whole quilt.','I am doing better than I think.','Feel what I feel, then take one step.',
+  'Make space for something that fills me up.','Today I will finish, not just start.','Show up, even imperfectly.'
+];
+let sugOffset=0; // "Another" steps through the list; each day starts on a different one
+const suggestion=()=>INTENTIONS[(Math.round(+pd(S.today)/864e5)+sugOffset)%INTENTIONS.length];
+
 /* ===================== render: top ===================== */
 function renderHello(){
   const h=new Date().getHours(),n=String(S.settings.name||'').trim();
@@ -678,10 +694,10 @@ function renderTop(){
   if(f&&!S.editFocus){
     box.innerHTML=`<div class="lbl">Today's focus</div><button class="focus-text" data-act="editFocus" title="Change today's focus">${esc(f)}</button>`;
   }else{
-    const sug=S.tasks.filter(t=>!t.done&&t.quadrant==='do').sort(taskSort)[0];
+    const sug=suggestion();
     box.innerHTML=`<div class="lbl">Today's focus</div>
-      <form class="focus-row" id="focusForm" autocomplete="off"><input type="text" id="focusIn" aria-label="Today's focus" placeholder="What matters most today?" value="${esc(f||'')}"><button class="btn primary">Set</button></form>
-      ${sug&&!f?`<div class="suggest">Suggestion: <b>${esc(sug.title)}</b> <button class="btn sm" data-act="useFocus" data-id="${sug.id}">Use this</button></div>`:''}`;
+      <form class="focus-row" id="focusForm" autocomplete="off"><input type="text" id="focusIn" aria-label="Today's focus" placeholder="Set an intention for today" value="${esc(f||'')}"><button class="btn primary">Set</button></form>
+      <div class="suggest">Idea: <b>${esc(sug)}</b> <button type="button" class="btn sm" data-act="useFocus">Use this</button> <button type="button" class="icon-btn" data-act="nextFocus">Another</button></div>`;
   }
   renderStats();
 }
@@ -954,7 +970,8 @@ const ACT={
   tab(el){document.body.dataset.tab=el.dataset.tab;window.scrollTo(0,0);renderAll()},
   go(el){document.body.dataset.tab=el.dataset.tab;const i=S.ui.collapsed.indexOf(el.dataset.to);if(i>=0)S.ui.collapsed.splice(i,1);if(el.dataset.to==='tasks'){S.ui.status=el.dataset.status||'open';S.ui.cat='all';S.ui.due='any';saveUi()}renderAll();$(el.dataset.to).scrollIntoView({behavior:'smooth',block:'start'})},
   editFocus(){S.editFocus=true;renderTop();$('focusIn').focus()},
-  useFocus(el){const t=task(el.dataset.id);if(t){S.focus[S.today]=t.title;S.editFocus=false;save('Focus');renderTop()}},
+  useFocus(){S.focus[S.today]=suggestion();S.editFocus=false;save('Focus');renderTop()},
+  nextFocus(){sugOffset++;renderTop()},
   dayOff(el){const a=S.settings.daysOff=S.settings.daysOff||[],v=el.dataset.v,i=a.indexOf(v);i<0?a.push(v):a.splice(i,1);afterDay()},
   skipBlock(el){const m=S.settings.skipped=S.settings.skipped||{},d=el.dataset.d;(m[d]=m[d]||[]).push(el.dataset.k);afterDay()},
   restoreBlocks(el){delete (S.settings.skipped||{})[el.dataset.v];afterDay()},
