@@ -79,7 +79,7 @@ This tells Google that your dashboard is allowed to ask you to sign in. Google r
 
 **Using two devices.** Changes from one device appear on the other at its next refresh. Avoid editing the same list on both within the same few minutes; the later save wins.
 
-**Editing the spreadsheet directly.** You can open it from Settings, then "Open my data sheet". To bulk-add tasks, add rows to the **Tasks** tab: fill in `title`, `category`, and optionally `due` (as `2026-11-30`), and leave `id` blank. The dashboard fills in the rest at its next refresh. Do not rename the tabs or the header row.
+**Editing the spreadsheet directly.** You can open it from Settings, then "Open my data sheet". To bulk-add tasks, add rows to the **Tasks** tab: fill in `title`, `category`, and optionally `due` (as `2026-11-30`), and leave `id` blank. The dashboard fills in the rest at its next refresh. The `order` column holds the order you drag tasks into inside each quadrant; leave it blank for new rows and they slot in by due date. Do not rename the tabs or the header row.
 
 **Is a public repo safe?** Yes. The file contains no events, tasks, or notes. Those stay in your Google account. The Client ID is not a password: it only works from your GitHub Pages address, and only for the test user you listed (you).
 

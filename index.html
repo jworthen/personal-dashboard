@@ -133,6 +133,13 @@ input:focus,select:focus,textarea:focus{border-color:var(--lav);outline:none}
 .task .row{display:flex;align-items:center;gap:8px;padding:6px 8px;flex-wrap:wrap}
 .task[draggable=true] .row{cursor:grab}
 .task.dragging{opacity:.4}
+.grip{flex:none;align-self:stretch;display:grid;place-items:center;border:0;background:none;padding:0 4px;margin:-4px 0 -4px -4px;color:var(--muted);cursor:grab;touch-action:none;border-radius:8px}
+.grip:hover{color:var(--ink);background:var(--t-pink)}
+.task.ins-b{box-shadow:0 -3px 0 var(--pink)}
+.task.ins-a{box-shadow:0 3px 0 var(--pink)}
+.task.ghost{position:fixed;z-index:30;pointer-events:none;margin:0;list-style:none;opacity:.95;box-shadow:0 8px 24px rgba(64,62,82,.2)}
+body.grabbing{user-select:none;-webkit-user-select:none;cursor:grabbing}
+@media (pointer:coarse){.grip{padding:0 10px;margin-left:-8px}}
 .task.done .t-title{text-decoration:line-through;color:var(--muted)}
 .t-title{flex:1 1 120px;min-width:0;font-weight:600;overflow-wrap:anywhere}
 .tag{border-radius:999px;padding:0 9px;font-size:12px;font-weight:700;white-space:nowrap}
@@ -264,7 +271,7 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
     <div class="card-b">
       <form class="addrow" id="taskForm" autocomplete="off"></form>
       <div class="filters" id="taskFilters"></div>
-      <div class="sub">Eisenhower matrix <span style="text-transform:none;letter-spacing:0;font-weight:600">(drag a task in, or use Edit to move it)</span></div>
+      <div class="sub">Eisenhower matrix <span style="text-transform:none;letter-spacing:0;font-weight:600">(drag a task in or up and down to reorder it, or use Edit to move it)</span></div>
       <div class="matrix" id="matrix"></div>
       <div class="sub">Backlog <span id="backlogN"></span></div>
       <div class="backlog zone" data-zone="backlog"><ul class="tasklist" id="backlog"></ul></div>
@@ -369,7 +376,7 @@ const DEFAULTS=()=>({
   skipped:{}    // date -> base blocks skipped on that one day
 });
 const TABS={
-  Tasks:['id','title','category','due','quadrant','done','created','completed'],
+  Tasks:['id','title','category','due','quadrant','done','created','completed','order'],
   Notes:['id','type','text','created'],
   Log:['date','reading','journal','water','jobsearch','teeth_am','teeth_pm','shower','walks','assets'],
   Focus:['date','focus'],
@@ -400,7 +407,7 @@ const saveUi=()=>LS.set('ui',S.ui);
 
 /* ===================== rows <-> state ===================== */
 function toRows(tab){
-  if(tab==='Tasks')return S.tasks.map(t=>[t.id,t.title,t.category,t.due||'',t.quadrant,t.done?'TRUE':'FALSE',t.created||'',t.completed||'']);
+  if(tab==='Tasks')return S.tasks.map(t=>[t.id,t.title,t.category,t.due||'',t.quadrant,t.done?'TRUE':'FALSE',t.created||'',t.completed||'',t.order||'']);
   if(tab==='Notes')return S.notes.map(n=>[n.id,n.type,n.text,n.created||'']);
   if(tab==='Log')return Object.keys(S.log).sort().map(d=>{const l=S.log[d];return [d,l.reading??'',l.journal?'TRUE':'FALSE',l.water??'',l.jobsearch?'TRUE':'FALSE',l.teeth_am?'TRUE':'FALSE',l.teeth_pm?'TRUE':'FALSE',l.shower?'TRUE':'FALSE',l.walks??'',l.assets==null?'':l.assets?'TRUE':'FALSE']});
   if(tab==='Focus')return Object.keys(S.focus).sort().map(d=>[d,S.focus[d]]);
@@ -414,7 +421,7 @@ function fromRows(tab,rows){
       if(!r[0])fixed=true;
       const q=String(r[4]||'').toLowerCase().trim();
       return {id:r[0]||uid(),title:String(r[1]).trim(),category:r[2]||'Personal',due:cleanDate(r[3]),
-        quadrant:QUADS.some(x=>x.k===q)?q:'backlog',done:truthy(r[5]),created:r[6]||S.today,completed:r[7]||''};
+        quadrant:QUADS.some(x=>x.k===q)?q:'backlog',done:truthy(r[5]),created:r[6]||S.today,completed:r[7]||'',order:Math.max(0,num(r[8])||0)};
     });
   }else if(tab==='Notes'){
     S.notes=rows.filter(r=>r&&(r[2]||'').trim()).map(r=>{if(!r[0])fixed=true;return {id:r[0]||uid(),type:['note','link','action'].includes(r[1])?r[1]:'note',text:String(r[2]),created:r[3]||S.today}});
@@ -628,6 +635,15 @@ function setSync(){
 const catOf=n=>S.settings.categories.find(c=>c.name===n)||{name:n,color:'lav'};
 const isOver=t=>!t.done&&t.due&&t.due<S.today;
 const taskSort=(a,b)=>(a.due||'9999').localeCompare(b.due||'9999')||(a.created||'').localeCompare(b.created||'')||a.id.localeCompare(b.id);
+// Your own order inside a quadrant: tasks you have dragged into place carry `order` (1, 2, 3...).
+// Tasks you haven't placed slot in by due date, just before the first placed task that is due later.
+function inOrder(list){
+  const placed=list.filter(t=>t.order>0).sort((a,b)=>a.order-b.order||taskSort(a,b)),rest=list.filter(t=>!(t.order>0)).sort(taskSort),out=[];
+  let i=0;placed.forEach(p=>{while(i<rest.length&&taskSort(rest[i],p)<0)out.push(rest[i++]);out.push(p)});
+  return out.concat(rest.slice(i));
+}
+// All tasks in one list, in the order they show: the backlog by due date, a quadrant in your order.
+const listOf=q=>{const l=S.tasks.filter(t=>t.quadrant===q);return q==='backlog'?l.sort(taskSort):inOrder(l)};
 function passes(t){
   const u=S.ui;
   if(u.cat!=='all'&&t.category!==u.cat)return false;
@@ -638,7 +654,7 @@ function passes(t){
   if(u.due==='week'&&!(t.due&&t.due<=ymd(addDays(pd(S.today),7))))return false;
   return true;
 }
-const topTasks=n=>S.tasks.filter(t=>!t.done&&(t.quadrant==='do'||(t.due&&t.due<=S.today))).sort((a,b)=>((a.quadrant==='do'?0:1)-(b.quadrant==='do'?0:1))||taskSort(a,b)).slice(0,n);
+const topTasks=n=>listOf('do').filter(t=>!t.done).concat(S.tasks.filter(t=>!t.done&&t.quadrant!=='do'&&t.due&&t.due<=S.today).sort(taskSort)).slice(0,n);
 function feedTasks(b){
   const cats=String(b.feed||'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);if(!cats.length)return [];
   const rank={do:0,schedule:1,backlog:2,delegate:3,drop:4};
@@ -793,7 +809,7 @@ function dueHtml(t){
 function taskHtml(t,compact){
   const c=catOf(t.category),open=!compact&&S.openTask===t.id;
   return `<li class="task ${t.done?'done':''}" ${compact?'':'draggable="true"'} data-id="${t.id}">
-    <div class="row"><input type="checkbox" data-chg="toggleTask" data-id="${t.id}" ${t.done?'checked':''} aria-label="Mark done: ${esc(t.title)}">
+    <div class="row">${compact?'':`<button type="button" class="grip" title="Drag to move or reorder" aria-label="Move or reorder ${esc(t.title)} (drag, or use the up and down arrow keys)"><svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="2.5" cy="3" r="1.5"/><circle cx="7.5" cy="3" r="1.5"/><circle cx="2.5" cy="8" r="1.5"/><circle cx="7.5" cy="8" r="1.5"/><circle cx="2.5" cy="13" r="1.5"/><circle cx="7.5" cy="13" r="1.5"/></g></svg></button>`}<input type="checkbox" data-chg="toggleTask" data-id="${t.id}" ${t.done?'checked':''} aria-label="Mark done: ${esc(t.title)}">
       <span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">${esc(t.category)}</span>${dueHtml(t)}
       ${compact?'':`<button class="icon-btn" data-act="openTask" data-id="${t.id}" aria-expanded="${open}">${open?'Close':'Edit'}</button>`}</div>
     ${open?`<div class="edit">
@@ -822,10 +838,10 @@ function renderTasks(){
        <span class="p-l" style="margin-left:8px">Due</span>${pill('fdue','any','Any time',u.due==='any')}${pill('fdue','today','Today',u.due==='today')}${pill('fdue','week','This week',u.due==='week')}</div>`;
   const hid=S.tasks.filter(t=>!t.done&&!passes(t)).length;
   if(hid)$('taskFilters').insertAdjacentHTML('beforeend',`<div class="meta">${hid} open task${hid===1?' is':'s are'} hidden by these filters. <button type="button" class="btn sm" data-act="clearFilters">Show all</button></div>`);
-  const vis=S.tasks.filter(passes).sort(taskSort),bl=vis.filter(t=>t.quadrant==='backlog');
+  const bl=listOf('backlog').filter(passes);
   $('backlogN').textContent='('+bl.length+')';
   $('backlog').innerHTML=bl.map(t=>taskHtml(t)).join('')||`<li>${empty(S.tasks.length?'Nothing in the backlog matches these filters.':'Your backlog is empty. Add a task above.',true)}</li>`;
-  $('matrix').innerHTML=QUADS.map(q=>{const l=vis.filter(t=>t.quadrant===q.k);
+  $('matrix').innerHTML=QUADS.map(q=>{const l=listOf(q.k).filter(passes);
     return `<div class="quad zone ${q.tint}" data-zone="${q.k}"><h3>${q.name} <span class="meta">(${l.length})</span></h3><div class="q-s">${q.sub}</div><ul class="tasklist">${l.map(t=>taskHtml(t)).join('')}</ul></div>`}).join('');
 }
 
@@ -964,10 +980,21 @@ const afterLog=()=>{save('Log');renderStats();renderTrackers()};
 /* ===================== actions ===================== */
 const task=id=>S.tasks.find(t=>t.id===id);
 // Where a task sits on screen: its list (backlog or quadrant) and its position in it. null = hidden by filters.
-function spot(id){const t=task(id);if(!t||!passes(t))return null;return t.quadrant+':'+S.tasks.filter(x=>x.quadrant===t.quadrant&&passes(x)).sort(taskSort).findIndex(x=>x.id===id)}
+function spot(id){const t=task(id);if(!t||!passes(t))return null;return t.quadrant+':'+listOf(t.quadrant).filter(passes).findIndex(x=>x.id===id)}
 // Apply an edit; if it made the task jump somewhere else, close its edit panel.
 function changeTask(id,fn){const t=task(id);if(!t)return;const was=spot(id);fn(t);if(S.openTask===id&&spot(id)!==was)S.openTask=null;afterTasks()}
-function moveTask(id,q){const t=task(id);if(t&&t.quadrant!==q)changeTask(id,t=>{t.quadrant=q})}
+function moveTask(id,q){const t=task(id);if(t&&t.quadrant!==q)changeTask(id,t=>{t.quadrant=q;t.order=0})}
+// Put a task into a quadrant next to another task (before it, or after it when `after`), or at the end.
+// Numbers the whole quadrant so your order sticks; tasks hidden by filters keep their places.
+function placeTask(id,q,refId,after){
+  const t=task(id);if(!t)return;
+  if(!QUADS.some(x=>x.k===q)){moveTask(id,q);return}
+  const was=listOf(q).map(x=>x.id).join(),l=listOf(q).filter(x=>x!==t);
+  let i=refId?l.findIndex(x=>x.id===refId):-1;i=i<0?l.length:i+(after?1:0);
+  l.splice(i,0,t);
+  if(t.quadrant===q&&l.map(x=>x.id).join()===was)return; // dropped where it already was
+  changeTask(id,()=>{t.quadrant=q;l.forEach((x,k)=>x.order=k+1)});
+}
 const ACT={
   signin:signIn, settings:openSettings, disconnect,
   plannerRefresh(){renderPlanner()},
@@ -1041,12 +1068,76 @@ document.addEventListener('submit',e=>{
   else if(id==='focusForm'){const v=$('focusIn').value.trim();if(v)S.focus[S.today]=v;else delete S.focus[S.today];S.editFocus=false;$('focusIn').blur();save('Focus');renderTop()}
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('settings').hidden)$('settings').hidden=true});
-// drag tasks between the backlog and the matrix
-let dragId=null;
-document.addEventListener('dragstart',e=>{const li=e.target.closest&&e.target.closest('.task[draggable]');if(!li)return;dragId=li.dataset.id;e.dataTransfer.setData('text/plain',dragId);e.dataTransfer.effectAllowed='move';li.classList.add('dragging')});
-document.addEventListener('dragend',()=>{dragId=null;document.querySelectorAll('.dragging,.over').forEach(x=>x.classList.remove('dragging','over'))});
-document.addEventListener('dragover',e=>{const z=e.target.closest&&e.target.closest('.zone');if(!z||!dragId)return;e.preventDefault();document.querySelectorAll('.zone.over').forEach(x=>x!==z&&x.classList.remove('over'));z.classList.add('over')});
-document.addEventListener('drop',e=>{const z=e.target.closest&&e.target.closest('.zone');if(!z||!dragId)return;e.preventDefault();const id=dragId;dragId=null;moveTask(id,z.dataset.zone);renderTasks()});
+// drag tasks between the backlog and the matrix, and up and down inside a quadrant.
+// Mouse: drag the whole row. Touch (and mouse): drag the dotted handle at the left of the row.
+let dragId=null,grab=null;
+// Where a drop would land: the zone under the point and, in a quadrant, the task to land next to.
+function dropSpot(el,y){
+  const z=el&&el.closest&&el.closest('.zone');if(!z)return null;
+  if(z.dataset.zone==='backlog')return {z};
+  const items=[...z.querySelectorAll('.task')].filter(li=>li.dataset.id!==dragId);
+  for(const li of items){const r=li.getBoundingClientRect();if(y<r.top+r.height/2)return {z,li,after:false}}
+  return items.length?{z,li:items[items.length-1],after:true}:{z};
+}
+function showSpot(s){
+  document.querySelectorAll('.zone.over,.task.ins-b,.task.ins-a').forEach(x=>x.classList.remove('over','ins-b','ins-a'));
+  if(!s)return;s.z.classList.add('over');if(s.li)s.li.classList.add(s.after?'ins-a':'ins-b');
+}
+function endDrag(){
+  if(grab){if(grab.ghost)grab.ghost.remove();cancelAnimationFrame(grab.raf)}
+  grab=null;dragId=null;document.body.classList.remove('grabbing');
+  document.querySelectorAll('.dragging,.over,.ins-b,.ins-a').forEach(x=>x.classList.remove('dragging','over','ins-b','ins-a'));
+}
+function dropAt(s){const id=dragId;endDrag();if(!s||!id)return;placeTask(id,s.z.dataset.zone,s.li&&s.li.dataset.id,s.after);renderTasks()}
+document.addEventListener('dragstart',e=>{const li=e.target.closest&&e.target.closest('.task[draggable]');if(!li)return;
+  if(grab){e.preventDefault();return} // the handle drives this drag itself
+  dragId=li.dataset.id;e.dataTransfer.setData('text/plain',dragId);e.dataTransfer.effectAllowed='move';li.classList.add('dragging')});
+document.addEventListener('dragend',()=>{if(!grab)endDrag()});
+document.addEventListener('dragover',e=>{if(!dragId||grab)return;const s=dropSpot(e.target,e.clientY);if(!s)return;e.preventDefault();showSpot(s)});
+document.addEventListener('drop',e=>{if(!dragId||grab)return;const s=dropSpot(e.target,e.clientY);if(!s)return;e.preventDefault();dropAt(s)});
+// the handle: works with a finger as well as a mouse, and scrolls the page when you drag near the top or bottom
+function grabAt(x,y){
+  const g=grab;g.x=x;g.y=y;g.ghost.style.top=(y-g.dy)+'px';
+  g.spot=dropSpot(document.elementFromPoint(x,y),y);showSpot(g.spot);
+}
+function grabScroll(){
+  const g=grab;if(!g)return;
+  const h=window.innerHeight,bottom=document.querySelector('.tabs')&&getComputedStyle(document.querySelector('.tabs')).display!=='none'?document.querySelector('.tabs').offsetHeight:0;
+  const v=g.y<70?-Math.ceil((70-g.y)/5):g.y>h-bottom-70?Math.ceil((g.y-(h-bottom-70))/5):0;
+  if(v){const before=window.scrollY;window.scrollBy(0,v);if(window.scrollY!==before)grabAt(g.x,g.y)}
+  g.raf=requestAnimationFrame(grabScroll);
+}
+document.addEventListener('pointerdown',e=>{
+  const h=e.target.closest&&e.target.closest('.grip');if(!h||e.button>0)return;
+  const li=h.closest('.task');if(!li)return;
+  e.preventDefault();endDrag();
+  grab={li,id:li.dataset.id,x0:e.clientX,y0:e.clientY,x:e.clientX,y:e.clientY,moved:false,pid:e.pointerId};
+  try{h.setPointerCapture(e.pointerId)}catch(err){}
+});
+document.addEventListener('pointermove',e=>{
+  const g=grab;if(!g||e.pointerId!==g.pid)return;
+  if(!g.moved){
+    if(Math.hypot(e.clientX-g.x0,e.clientY-g.y0)<6)return;
+    g.moved=true;dragId=g.id;document.body.classList.add('grabbing');
+    const r=g.li.getBoundingClientRect(),gh=g.li.cloneNode(true);
+    gh.querySelectorAll('.edit,[id]').forEach(x=>x.classList.contains('edit')?x.remove():x.removeAttribute('id'));
+    gh.classList.add('ghost');gh.removeAttribute('draggable');gh.setAttribute('aria-hidden','true');
+    gh.style.left=r.left+'px';gh.style.width=r.width+'px';g.dy=g.y0-r.top;
+    document.body.appendChild(gh);g.ghost=gh;g.li.classList.add('dragging');g.raf=requestAnimationFrame(grabScroll);
+  }
+  e.preventDefault();grabAt(e.clientX,e.clientY);
+});
+document.addEventListener('pointerup',e=>{const g=grab;if(!g||e.pointerId!==g.pid)return;if(g.moved)dropAt(g.spot);else endDrag()});
+document.addEventListener('pointercancel',e=>{if(grab&&e.pointerId===grab.pid)endDrag()});
+// keyboard: focus the handle, then the up and down arrow keys move the task inside its quadrant
+document.addEventListener('keydown',e=>{
+  const h=e.target.closest&&e.target.closest('.grip');if(!h||(e.key!=='ArrowUp'&&e.key!=='ArrowDown'))return;
+  const id=h.closest('.task').dataset.id,t=task(id);if(!t||!QUADS.some(q=>q.k===t.quadrant))return;
+  e.preventDefault();
+  const l=listOf(t.quadrant).filter(passes),n=l[l.indexOf(t)+(e.key==='ArrowUp'?-1:1)];if(!n)return;
+  placeTask(id,t.quadrant,n.id,e.key==='ArrowDown');
+  const ng=document.querySelector(`.task[data-id="${id}"] .grip`);if(ng)ng.focus();
+});
 
 /* ===================== sample data ===================== */
 function demoCalendar(){
