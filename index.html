@@ -236,7 +236,7 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
 .tabs{display:none}
 @media (max-width:1180px) and (min-width:861px){
   .grid{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}
-  .grid>.col{grid-column:1/-1;grid-template-columns:1fr 1fr;align-items:start}
+  .grid>.col.side{grid-column:1/-1;grid-template-columns:1fr 1fr;align-items:start}
 }
 @media (max-width:860px){
   body{padding-bottom:86px}
@@ -244,7 +244,8 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
   .focus{grid-column:1/-1;grid-row:2}
   .sync{display:none}
   .grid{grid-template-columns:minmax(0,1fr)}
-  #mini{display:block}
+  #mini{display:block;order:-2}
+  .grid>.col.side{order:-1} /* phone Today tab: SBQ planner stays above Trackers */
   [data-tabs]{display:none!important}
   body[data-tab=today] [data-tabs~=today],body[data-tab=schedule] [data-tabs~=schedule],
   body[data-tab=tasks] [data-tabs~=tasks],body[data-tab=notes] [data-tabs~=notes]{display:block!important}
@@ -289,36 +290,38 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
     <div class="card-b"><div class="filters" id="schedFilters"></div><div id="schedBody"></div></div>
   </section>
 
-  <section class="card" id="tasks" data-tabs="tasks">
-    <div class="card-h"><h2>Tasks</h2><span class="upd" id="taskUpd"></span>
-      <button class="icon-btn" data-act="refresh" data-what="data">↻ Refresh</button>
-      <button class="icon-btn" data-act="collapse" data-id="tasks">Hide</button></div>
-    <div class="card-b">
-      <div class="prio-box" id="prio"></div>
-      <button type="button" class="more" id="moreBtn" data-act="allTasks" aria-controls="allTasks" aria-expanded="false"></button>
-      <div id="allTasks">
-        <form class="addrow" id="taskForm" autocomplete="off"></form>
-        <div class="filters" id="taskFilters"></div>
-        <div class="sub">Eisenhower matrix <span style="text-transform:none;letter-spacing:0;font-weight:600">(drag a task in or up and down to reorder it, or use Edit to move it)</span></div>
-        <div class="matrix" id="matrix"></div>
-        <div class="sub">Backlog <span id="backlogN"></span></div>
-        <div class="backlog zone" data-zone="backlog"><ul class="tasklist" id="backlog"></ul></div>
+  <div class="col mid">
+    <section class="card" id="tasks" data-tabs="tasks">
+      <div class="card-h"><h2>Tasks</h2><span class="upd" id="taskUpd"></span>
+        <button class="icon-btn" data-act="refresh" data-what="data">↻ Refresh</button>
+        <button class="icon-btn" data-act="collapse" data-id="tasks">Hide</button></div>
+      <div class="card-b">
+        <div class="prio-box" id="prio"></div>
+        <button type="button" class="more" id="moreBtn" data-act="allTasks" aria-controls="allTasks" aria-expanded="false"></button>
+        <div id="allTasks">
+          <form class="addrow" id="taskForm" autocomplete="off"></form>
+          <div class="filters" id="taskFilters"></div>
+          <div class="sub">Eisenhower matrix <span style="text-transform:none;letter-spacing:0;font-weight:600">(drag a task in or up and down to reorder it, or use Edit to move it)</span></div>
+          <div class="matrix" id="matrix"></div>
+          <div class="sub">Backlog <span id="backlogN"></span></div>
+          <div class="backlog zone" data-zone="backlog"><ul class="tasklist" id="backlog"></ul></div>
+        </div>
       </div>
-    </div>
-  </section>
-
-  <div class="col">
-    <section class="card" id="planner" data-tabs="today">
-      <div class="card-h"><h2>SBQ planner</h2><span class="upd">view only</span>
-        <button class="icon-btn" data-act="plannerRefresh">↻ Refresh</button>
-        <button class="icon-btn" data-act="collapse" data-id="planner">Hide</button></div>
-      <div class="card-b" id="plannerBody"></div>
     </section>
     <section class="card" id="track" data-tabs="today">
       <div class="card-h"><h2>Trackers</h2><span class="upd" id="trackUpd"></span>
         <button class="icon-btn" data-act="refresh" data-what="data">↻ Refresh</button>
         <button class="icon-btn" data-act="collapse" data-id="track">Hide</button></div>
       <div class="card-b" id="trackBody"></div>
+    </section>
+  </div>
+
+  <div class="col side">
+    <section class="card" id="planner" data-tabs="today">
+      <div class="card-h"><h2>SBQ planner</h2><span class="upd">view only</span>
+        <button class="icon-btn" data-act="plannerRefresh">↻ Refresh</button>
+        <button class="icon-btn" data-act="collapse" data-id="planner">Hide</button></div>
+      <div class="card-b" id="plannerBody"></div>
     </section>
     <section class="card" id="notes" data-tabs="notes">
       <div class="card-h"><h2>Notes</h2><span class="upd"></span>
