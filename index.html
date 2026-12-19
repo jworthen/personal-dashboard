@@ -122,6 +122,8 @@ input:focus,select:focus,textarea:focus{border-color:var(--lav);outline:none}
 .feed label{display:flex;gap:7px;align-items:flex-start;font-size:13.5px}
 .dayhead{font:600 15px var(--display);margin:12px 0 6px}
 .dayctl{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+#schedBody{position:relative}
+@media (min-width:861px){#schedBody{max-height:max(420px,calc(100vh - 300px));overflow-y:auto;margin-right:-8px;padding-right:8px}} /* computer: keep the first column about one screen tall */
 .skip{float:right;margin-left:6px;background:rgba(255,255,255,.6);font-size:11.5px;padding:1px 8px}
 
 /* ---------- tasks ---------- */
@@ -429,7 +431,7 @@ const S={
   mode:LS.get('mode','demo'), today:ymd(new Date()),
   tasks:[],notes:[],log:{},focus:{},settings:DEFAULTS(),
   calendars:[],events:[],eventsAt:0,eventsErr:'',dataAt:0,dataErr:'',
-  ui:Object.assign({cat:'all',status:'open',due:'any',range:'today',hiddenCals:[],noteType:'all',trackRange:'week',collapsed:[],cap:'note'},LS.get('ui',{})),
+  ui:Object.assign({cat:'all',status:'open',due:'any',range:'two',hiddenCals:[],noteType:'all',trackRange:'week',collapsed:[],cap:'note'},LS.get('ui',{})),
   openTask:null,editFocus:false,trackDate:ymd(new Date())
 };
 let token=LS.get('token',null), tokenClient=null, flushing=false, flushTimer=null, loading=false;
@@ -437,6 +439,8 @@ const dirty=new Set(LS.get('dirty',[])); const rowCount={}, ver={};
 const tokenOk=()=>token&&token.exp>Date.now();
 const clientId=()=>CLIENT_ID||LS.get('clientId','');
 const saveUi=()=>LS.set('ui',S.ui);
+// Dec 2026: the 7-day schedule made the first column very long, so move a saved "Next 7 days" view to Today + tomorrow once.
+if(S.ui.schedV!==2){if(S.ui.range==='week')S.ui.range='two';S.ui.schedV=2;saveUi()}
 
 /* ===================== rows <-> state ===================== */
 function toRows(tab){
@@ -861,16 +865,19 @@ function dayHtml(d,blended,quiet){
   h+=items.length?`<ul class="tl">${items.map(it=>itemHtml(it,it.k==='b'?bi++:0)).join('')}</ul>`:(v.all.length?'':blended&&!quiet?empty('Nothing on the calendar. A wide open day.',true):'<div class="meta">Nothing scheduled.</div>');
   return h;
 }
+let schedJump=true;
 function renderSchedule(){
   const r=S.ui.range;
   $('schedFilters').innerHTML=
-    `<div class="pills"><span class="p-l">Show</span>${pill('range','today','Today',r==='today')}${pill('range','tomorrow','Tomorrow',r==='tomorrow')}${pill('range','week','Next 7 days',r==='week')}<button type="button" class="icon-btn" data-act="settings" data-jump="blocks" style="margin-left:auto">Edit base blocks</button></div>
+    `<div class="pills"><span class="p-l">Show</span>${pill('range','today','Today',r==='today')}${pill('range','two','Today + tomorrow',r==='two')}${pill('range','tomorrow','Tomorrow',r==='tomorrow')}${pill('range','week','Next 7 days',r==='week')}<button type="button" class="icon-btn" data-act="settings" data-jump="blocks" style="margin-left:auto">Edit base blocks</button></div>
      <div class="pills"><span class="p-l">Calendars</span>${shownCals().map(c=>pill('cal',c.id,c.name,!S.ui.hiddenCals.includes(c.id),`<span class="dot c-${calColor(c.id)}"></span>`)).join('')||'<span class="meta">none connected yet</span>'}</div>`;
   const t=pd(S.today);let h=S.eventsErr?`<div class="banner err">${esc(S.eventsErr)}</div>`:'';
   if(r==='today')h+=dayHtml(t,true);
   else if(r==='tomorrow')h+=`<div class="dayhead">${fmtDay(addDays(t,1))}</div>`+dayHtml(addDays(t,1),true);
-  else for(let i=0;i<7;i++){const d=addDays(t,i);h+=`<div class="dayhead">${i===0?'Today':fmtDay(d)}</div>`+dayHtml(d,true,true)}
-  $('schedBody').innerHTML=h;
+  else for(let i=0,n=r==='two'?2:7;i<n;i++){const d=addDays(t,i);h+=`<div class="dayhead">${i===0?'Today':i===1&&n===2?'Tomorrow':fmtDay(d)}</div>`+dayHtml(d,true,n>2)}
+  const b=$('schedBody');b.innerHTML=h;
+  // On a computer the schedule scrolls inside its card. When it first draws, or you switch views, start it at what's on now.
+  if(schedJump){schedJump=false;const at=b.querySelector('.tl>li.now,.tl>li:not(.past)');b.scrollTop=at&&r!=='tomorrow'&&at.offsetTop+40>b.clientHeight?at.offsetTop-8:0}
   $('schedUpd').textContent=S.mode==='demo'?'Sample events':S.eventsAt?'Calendar as of '+fmtClock(S.eventsAt):'';
 }
 function renderMini(){
@@ -1101,7 +1108,7 @@ const ACT={
   dayOff(el){const a=S.settings.daysOff=S.settings.daysOff||[],v=el.dataset.v,i=a.indexOf(v);i<0?a.push(v):a.splice(i,1);afterDay()},
   skipBlock(el){const m=S.settings.skipped=S.settings.skipped||{},d=el.dataset.d;(m[d]=m[d]||[]).push(el.dataset.k);afterDay()},
   restoreBlocks(el){delete (S.settings.skipped||{})[el.dataset.v];afterDay()},
-  range(el){S.ui.range=el.dataset.v;saveUi();renderSchedule()},
+  range(el){S.ui.range=el.dataset.v;schedJump=true;saveUi();renderSchedule()},
   cal(el){const i=S.ui.hiddenCals.indexOf(el.dataset.v);i<0?S.ui.hiddenCals.push(el.dataset.v):S.ui.hiddenCals.splice(i,1);saveUi();renderSchedule();renderMini();renderStats()},
   newcat(el){S.ui.newCat=el.dataset.v;saveUi();document.querySelectorAll('#newCats .pill').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===S.ui.newCat)));newHint();$('newTitle').focus()},
   fcat(el){S.ui.cat=el.dataset.v;saveUi();renderTasks();newHint()},
