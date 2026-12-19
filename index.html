@@ -160,6 +160,27 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
 .zone.over{border-color:var(--pink)}
 .backlog{border:2px dashed transparent;border-radius:14px;margin:-2px;padding:2px}
 
+/* ---------- top priorities ---------- */
+.prio-h{display:flex;align-items:baseline;gap:8px}
+#tasks .prio-h{margin-top:0}
+.prio-n{text-transform:none;letter-spacing:0;font-weight:600;margin-left:auto}
+.tasklist.prio .task{border-color:var(--pink)}
+.pn{flex:none;width:22px;height:22px;border-radius:50%;background:var(--t-pink);color:var(--pink-d);font:600 12.5px/22px var(--display);text-align:center}
+.task.done .pn{background:var(--t-mint);color:var(--mint-d)}
+.prio-note{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.prio-sug{margin-top:6px}
+.star{flex:none;display:grid;place-items:center;background:none;border:0;border-radius:8px;padding:2px 3px;color:var(--muted)}
+.star[aria-pressed=true]{color:var(--pink)}
+.star:hover:not(:disabled){color:var(--pink-d);background:var(--t-pink)}
+.star:disabled{opacity:.3;cursor:not-allowed}
+@media (pointer:coarse){.star{padding:4px 8px}}
+.more{display:flex;align-items:center;gap:8px;width:100%;margin-top:12px;background:transparent;border:1px dashed var(--rule);border-radius:14px;padding:8px 12px;font-weight:700;text-align:left}
+.more:hover{border-color:var(--pink)}
+.more .meta{font-weight:600}
+.more .chev{margin-left:auto;font-size:12.5px;font-weight:700;color:var(--muted)}
+#allTasks{margin-top:14px}
+#tasks.shut #allTasks{display:none}
+
 /* ---------- trackers ---------- */
 .trk{display:grid;gap:8px}
 .trk .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -233,6 +254,10 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
   .tabs button{background:transparent;border:0;border-radius:14px;padding:9px 4px;font-weight:800;color:var(--muted)}
   .tabs button[aria-current=page]{background:var(--t-pink);color:var(--ink)}
   .task .row{padding:9px 8px}
+  /* phone: priorities live on the Today tab, so the Tasks tab shows the whole list, always open */
+  #tasks .prio-box,#tasks .more{display:none}
+  #tasks.shut #allTasks{display:block}
+  #allTasks{margin-top:0}
   .tl>li{grid-template-columns:64px minmax(0,1fr)}
 }
 @media (max-width:520px){.matrix{grid-template-columns:1fr}}
@@ -269,12 +294,16 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
       <button class="icon-btn" data-act="refresh" data-what="data">↻ Refresh</button>
       <button class="icon-btn" data-act="collapse" data-id="tasks">Hide</button></div>
     <div class="card-b">
-      <form class="addrow" id="taskForm" autocomplete="off"></form>
-      <div class="filters" id="taskFilters"></div>
-      <div class="sub">Eisenhower matrix <span style="text-transform:none;letter-spacing:0;font-weight:600">(drag a task in or up and down to reorder it, or use Edit to move it)</span></div>
-      <div class="matrix" id="matrix"></div>
-      <div class="sub">Backlog <span id="backlogN"></span></div>
-      <div class="backlog zone" data-zone="backlog"><ul class="tasklist" id="backlog"></ul></div>
+      <div class="prio-box" id="prio"></div>
+      <button type="button" class="more" id="moreBtn" data-act="allTasks" aria-controls="allTasks" aria-expanded="false"></button>
+      <div id="allTasks">
+        <form class="addrow" id="taskForm" autocomplete="off"></form>
+        <div class="filters" id="taskFilters"></div>
+        <div class="sub">Eisenhower matrix <span style="text-transform:none;letter-spacing:0;font-weight:600">(drag a task in or up and down to reorder it, or use Edit to move it)</span></div>
+        <div class="matrix" id="matrix"></div>
+        <div class="sub">Backlog <span id="backlogN"></span></div>
+        <div class="backlog zone" data-zone="backlog"><ul class="tasklist" id="backlog"></ul></div>
+      </div>
     </div>
   </section>
 
@@ -373,7 +402,8 @@ const DEFAULTS=()=>({
   calendars:{},
   name:'Jenn',
   daysOff:[],   // dates (YYYY-MM-DD) with no base schedule
-  skipped:{}    // date -> base blocks skipped on that one day
+  skipped:{},   // date -> base blocks skipped on that one day
+  priorities:{} // date -> ids of the tasks picked as that day's top priorities
 });
 const TABS={
   Tasks:['id','title','category','due','quadrant','done','created','completed','order'],
@@ -660,6 +690,58 @@ function feedTasks(b){
   const rank={do:0,schedule:1,backlog:2,delegate:3,drop:4};
   return S.tasks.filter(t=>!t.done&&cats.includes(t.category.toLowerCase())).sort((a,b)=>(rank[a.quadrant]-rank[b.quadrant])||taskSort(a,b)).slice(0,2);
 }
+/* ===================== top priorities =====================
+   Two or three tasks picked for today. Picks are saved per day in Settings ("priorities"), so they
+   follow you between devices; each new day starts empty, with a button to carry over unfinished picks. */
+const PRIO_MAX=3; // at most three unfinished picks at a time (finished ones stay on the list, ticked)
+let allOpen=false; // desktop: the rest of the tasks start collapsed every time the dashboard opens
+const pickIds=d=>((S.settings.priorities||{})[d]||[]);
+const picks=()=>pickIds(S.today).map(id=>S.tasks.find(t=>t.id===id)).filter(Boolean);
+const openPicks=()=>picks().filter(t=>!t.done);
+const isPick=id=>pickIds(S.today).includes(id);
+function setPicks(ids){
+  const p=Object.assign({},S.settings.priorities),cut=ymd(addDays(pd(S.today),-14));
+  Object.keys(p).forEach(k=>{if(k<cut)delete p[k]}); // keep two weeks, enough to carry over after a break
+  p[S.today]=ids;S.settings.priorities=p;save('Settings');renderMini();renderTasks();
+}
+// The last day in the past week with picks still unfinished, offered until you set today's list.
+function carryFrom(){
+  const p=S.settings.priorities||{};if(p[S.today])return null;
+  const cut=ymd(addDays(pd(S.today),-7)),d=Object.keys(p).filter(k=>k<S.today&&k>=cut).sort().pop();if(!d)return null;
+  const ids=p[d].filter(id=>{const t=S.tasks.find(x=>x.id===id);return t&&!t.done}).slice(0,PRIO_MAX);
+  return ids.length?{d,ids}:null;
+}
+const dayWord=d=>d===ymd(addDays(pd(S.today),-1))?'yesterday':pd(d).toLocaleDateString([],{weekday:'long'});
+// Ideas when nothing is picked yet: Do first and anything due, then Schedule.
+const prioIdeas=n=>{const seen=new Set();return topTasks(20).concat(listOf('schedule').filter(t=>!t.done)).filter(t=>!isPick(t.id)&&!seen.has(t.id)&&seen.add(t.id)).slice(0,n)};
+const STAR=on=>`<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" fill="${on?'currentColor':'none'}" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+function prioRow(t,i){
+  const c=catOf(t.category);
+  return `<li class="task ${t.done?'done':''}" data-id="${t.id}"><div class="row"><span class="pn" aria-hidden="true">${i+1}</span>
+    <input type="checkbox" data-chg="toggleTask" data-id="${t.id}" ${t.done?'checked':''} aria-label="Mark done: ${esc(t.title)}">
+    <span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">${esc(t.category)}</span>${dueHtml(t)}
+    <button type="button" class="icon-btn" data-act="unpick" data-id="${t.id}" title="Take off today's priorities (the task stays in your list)" aria-label="Take ${esc(t.title)} off today's priorities">✕</button></div></li>`;
+}
+// where: 'mini' = the phone's Today tab, 'tasks' = top of the Tasks card on a computer
+function prioHtml(where){
+  const ps=picks(),open=ps.filter(t=>!t.done),room=PRIO_MAX-open.length;
+  const browse=where==='mini'?`<button type="button" class="btn sm" data-act="tab" data-tab="tasks">Choose from all tasks</button>`:'';
+  let h=`<div class="sub prio-h">Top priorities today${ps.length?`<span class="prio-n">${ps.length-open.length} of ${ps.length} done</span>`:''}</div>`;
+  if(ps.length){
+    h+=`<ol class="tasklist prio">${ps.map(prioRow).join('')}</ol>`;
+    if(!open.length)h+=`<div class="prio-note"><span class="meta">All done for today. Nice work ♡</span></div>`;
+    else if(room>0)h+=`<div class="prio-note"><span class="meta">Room for ${room} more. Tap the star on a task to add it.</span>${browse}</div>`;
+    return h;
+  }
+  const c=carryFrom(),ideas=prioIdeas(3);
+  if(c)h+=`<div class="prio-note"><span class="meta">${c.ids.length} unfinished from ${dayWord(c.d)}.</span><button type="button" class="btn sm primary" data-act="carryPicks">Carry over</button></div>`;
+  h+=`<div class="prio-note"><span class="meta">Pick two or three tasks to focus on today. The rest can wait.</span></div>`;
+  if(ideas.length)h+=`<ul class="tasklist prio-sug">${ideas.map(t=>{const k=catOf(t.category);
+    return `<li class="task"><div class="row"><span class="t-title">${esc(t.title)}</span><span class="tag t-${k.color}">${esc(t.category)}</span>${dueHtml(t)}<button type="button" class="btn sm" data-act="pick" data-id="${t.id}" aria-label="Pick ${esc(t.title)} for today">Pick</button></div></li>`}).join('')}</ul>`;
+  h+=`<div class="prio-note"><span class="meta">${ideas.length?'Or tap':'Tap'} the star on any task${where==='mini'?' in the Tasks tab':' in the full list below'}.</span>${browse}</div>`;
+  return h;
+}
+
 const goals=()=>Object.assign({water:8,reading:20,walks:2},S.settings.goals);
 function logOf(d,make){if(!S.log[d]&&make)S.log[d]={reading:null,journal:false,water:null,jobsearch:false,teeth_am:false,teeth_pm:false,shower:false,walks:null,assets:null};return S.log[d]}
 // level: null = no entry, 0 = not done, 1 = partly, 2 = done
@@ -790,11 +872,11 @@ function renderSchedule(){
 }
 function renderMini(){
   const v=dayView(pd(S.today)),now=v.items.filter(i=>i.state==='now'),nowM=new Date().getHours()*60+new Date().getMinutes();
-  const next=v.items.find(i=>i.s>nowM),name=i=>i.k==='e'?i.ev.title:i.b.title,tt=topTasks(5);
+  const next=v.items.find(i=>i.s>nowM),name=i=>i.k==='e'?i.ev.title:i.b.title;
   let h=`<div class="card-h"><h2>Right now</h2></div>`;
   h+=now.length?`<ul class="tl">${now.map((it,i)=>itemHtml(it,i)).join('')}</ul>`:`<div class="meta">Nothing scheduled this minute.</div>`;
   h+=`<div class="sub">Next up</div>`+(next?`<div><b>${fmtMin(next.s)}</b> ${esc(name(next))}</div>`:`<div class="meta">Nothing else today.</div>`);
-  h+=`<div class="sub">Top tasks</div>`+(tt.length?`<ul class="tasklist">${tt.map(t=>taskHtml(t,true)).join('')}</ul>`:empty('No urgent tasks. Nice.',true));
+  h+=prioHtml('mini');
   $('mini').innerHTML=h;
 }
 
@@ -807,10 +889,11 @@ function dueHtml(t){
   return `<span class="due">${t.due===tm?'tomorrow':fmtShort(pd(t.due))}</span>`;
 }
 function taskHtml(t,compact){
-  const c=catOf(t.category),open=!compact&&S.openTask===t.id;
+  const c=catOf(t.category),open=!compact&&S.openTask===t.id,pk=isPick(t.id),full=!pk&&openPicks().length>=PRIO_MAX;
+  const star=compact||(t.done&&!pk)?'':`<button type="button" class="star" data-act="pick" data-id="${t.id}" aria-pressed="${pk}" ${full?'disabled':''} title="${pk?'Take off today\'s priorities':full?'You already have three priorities for today':'Pick as a top priority for today'}" aria-label="${pk?'Take '+esc(t.title)+' off today\'s priorities':'Pick '+esc(t.title)+' as a top priority for today'}">${STAR(pk)}</button>`;
   return `<li class="task ${t.done?'done':''}" ${compact?'':'draggable="true"'} data-id="${t.id}">
     <div class="row">${compact?'':`<button type="button" class="grip" title="Drag to move or reorder" aria-label="Move or reorder ${esc(t.title)} (drag, or use the up and down arrow keys)"><svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="2.5" cy="3" r="1.5"/><circle cx="7.5" cy="3" r="1.5"/><circle cx="2.5" cy="8" r="1.5"/><circle cx="7.5" cy="8" r="1.5"/><circle cx="2.5" cy="13" r="1.5"/><circle cx="7.5" cy="13" r="1.5"/></g></svg></button>`}<input type="checkbox" data-chg="toggleTask" data-id="${t.id}" ${t.done?'checked':''} aria-label="Mark done: ${esc(t.title)}">
-      <span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">${esc(t.category)}</span>${dueHtml(t)}
+      <span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">${esc(t.category)}</span>${dueHtml(t)}${star}
       ${compact?'':`<button class="icon-btn" data-act="openTask" data-id="${t.id}" aria-expanded="${open}">${open?'Close':'Edit'}</button>`}</div>
     ${open?`<div class="edit">
       <div class="f"><label for="e-t">Title</label><input type="text" id="e-t" data-chg="editTask" data-f="title" data-id="${t.id}" value="${esc(t.title)}"></div>
@@ -831,7 +914,12 @@ function renderTaskForm(){
 const newCat=()=>{const c=S.settings.categories;return (c.find(x=>x.name===S.ui.newCat)||c.find(x=>x.name==='Personal')||c[0]).name};
 function newHint(){const el=$('newTitle');if(el)el.placeholder='Add a '+newCat()+' task'}
 function renderTasks(){
-  const u=S.ui;
+  const u=S.ui,rest=S.tasks.filter(t=>!t.done&&!isPick(t.id)).length;
+  $('prio').innerHTML=prioHtml('tasks');
+  $('tasks').classList.toggle('shut',!allOpen);
+  const mb=$('moreBtn');mb.setAttribute('aria-expanded',String(allOpen));
+  mb.innerHTML=allOpen?`Hide the rest of your tasks<span class="chev">Hide ▴</span>`
+    :`All tasks <span class="meta">${rest} more open</span><span class="chev">Show ▾</span>`;
   $('taskFilters').innerHTML=
     `<div class="pills"><span class="p-l">Filter</span>${pill('fcat','all','All',u.cat==='all')}${S.settings.categories.map(c=>pill('fcat',c.name,c.name,u.cat===c.name,`<span class="dot c-${c.color}"></span>`)).join('')}</div>
      <div class="pills"><span class="p-l">Status</span>${pill('fstatus','open','Open',u.status==='open')}${pill('fstatus','overdue','Overdue',u.status==='overdue')}${pill('fstatus','done','Done',u.status==='done')}
@@ -1003,7 +1091,7 @@ const ACT={
   refresh(el){refreshAll(el.dataset.what)},
   collapse(el){const i=S.ui.collapsed.indexOf(el.dataset.id);i<0?S.ui.collapsed.push(el.dataset.id):S.ui.collapsed.splice(i,1);saveUi();renderAll()},
   tab(el){document.body.dataset.tab=el.dataset.tab;window.scrollTo(0,0);renderAll()},
-  go(el){document.body.dataset.tab=el.dataset.tab;const i=S.ui.collapsed.indexOf(el.dataset.to);if(i>=0)S.ui.collapsed.splice(i,1);if(el.dataset.to==='tasks'){S.ui.status=el.dataset.status||'open';S.ui.cat='all';S.ui.due='any';saveUi()}renderAll();$(el.dataset.to).scrollIntoView({behavior:'smooth',block:'start'})},
+  go(el){document.body.dataset.tab=el.dataset.tab;const i=S.ui.collapsed.indexOf(el.dataset.to);if(i>=0)S.ui.collapsed.splice(i,1);if(el.dataset.to==='tasks'){allOpen=true;S.ui.status=el.dataset.status||'open';S.ui.cat='all';S.ui.due='any';saveUi()}renderAll();$(el.dataset.to).scrollIntoView({behavior:'smooth',block:'start'})},
   editFocus(){S.editFocus=true;renderTop();$('focusIn').focus()},
   useFocus(){S.focus[S.today]=suggestion();S.editFocus=false;save('Focus');renderTop()},
   nextFocus(){sugOffset++;renderTop()},
@@ -1017,6 +1105,11 @@ const ACT={
   clearFilters(){S.ui.cat='all';S.ui.status='open';S.ui.due='any';saveUi();renderTasks();newHint()},
   fstatus(el){S.ui.status=el.dataset.v;saveUi();renderTasks()},
   fdue(el){S.ui.due=el.dataset.v;saveUi();renderTasks()},
+  pick(el){const id=el.dataset.id,ids=pickIds(S.today).filter(x=>task(x)),i=ids.indexOf(id);
+    if(i>=0)ids.splice(i,1);else{if(openPicks().length>=PRIO_MAX)return;ids.push(id)}setPicks(ids)},
+  unpick(el){setPicks(pickIds(S.today).filter(x=>x!==el.dataset.id&&task(x)))},
+  carryPicks(){const c=carryFrom();if(c)setPicks(c.ids)},
+  allTasks(){allOpen=!allOpen;renderTasks()},
   openTask(el){S.openTask=S.openTask===el.dataset.id?null:el.dataset.id;renderTasks()},
   moveTask(el){moveTask(el.dataset.id,el.dataset.v)},
   setCat(el){const t=task(el.dataset.id),v=el.dataset.v;if(t&&t.category!==v)changeTask(t.id,t=>{t.category=v})},
