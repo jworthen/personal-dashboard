@@ -172,6 +172,11 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
 .prio-note{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .prio-sug{margin-top:6px}
 .sbq-also{margin:2px 0 4px 30px}
+.eff{flex:none;border-radius:999px;padding:0 8px;font:700 12px var(--body);white-space:nowrap;border:1px dashed var(--rule);background:transparent;color:var(--muted)}
+button.eff:hover{border-color:var(--lav)}
+.eff.e-seated{border:1px solid transparent;background:var(--t-blue);color:var(--ink)}
+.eff.e-up{border:1px solid transparent;background:var(--t-yellow);color:var(--ink)}
+@media (pointer:coarse){button.eff{padding:3px 10px}}
 .star{flex:none;display:grid;place-items:center;background:none;border:0;border-radius:8px;padding:2px 3px;color:var(--muted)}
 .star[aria-pressed=true]{color:var(--pink)}
 .star:hover:not(:disabled){color:var(--pink-d);background:var(--t-pink)}
@@ -410,10 +415,11 @@ const DEFAULTS=()=>({
   daysOff:[],   // dates (YYYY-MM-DD) with no base schedule
   skipped:{},   // date -> base blocks skipped on that one day
   priorities:{}, // date -> ids of the tasks picked as that day's top priorities (an SBQ planner card is 'sbq:' + its card id)
+  sbqEffort:{}, // SBQ card id -> 'seated' or 'up' (the effort tag for a planner card lives here, never in the planner)
   sbqPins:{}    // SBQ card id -> {name, proj, done}: saved with a pick so it shows on every device; done = the day it was ticked here
 });
 const TABS={
-  Tasks:['id','title','category','due','quadrant','done','created','completed','order'],
+  Tasks:['id','title','category','due','quadrant','done','created','completed','order','effort'],
   Notes:['id','type','text','created'],
   Log:['date','reading','journal','water','jobsearch','teeth_am','teeth_pm','shower','walks','assets'],
   Focus:['date','focus'],
@@ -433,7 +439,7 @@ const S={
   mode:LS.get('mode','demo'), today:ymd(new Date()),
   tasks:[],notes:[],log:{},focus:{},settings:DEFAULTS(),
   calendars:[],events:[],eventsAt:0,eventsErr:'',dataAt:0,dataErr:'',
-  ui:Object.assign({cat:'all',status:'open',due:'any',range:'two',hiddenCals:[],noteType:'all',trackRange:'week',collapsed:[],cap:'note'},LS.get('ui',{})),
+  ui:Object.assign({cat:'all',status:'open',due:'any',effort:'all',range:'two',hiddenCals:[],noteType:'all',trackRange:'week',collapsed:[],cap:'note'},LS.get('ui',{})),
   openTask:null,editFocus:false,trackDate:ymd(new Date())
 };
 let token=LS.get('token',null), tokenClient=null, flushing=false, flushTimer=null, loading=false;
@@ -446,7 +452,7 @@ if(S.ui.schedV!==2){if(S.ui.range==='week')S.ui.range='two';S.ui.schedV=2;saveUi
 
 /* ===================== rows <-> state ===================== */
 function toRows(tab){
-  if(tab==='Tasks')return S.tasks.map(t=>[t.id,t.title,t.category,t.due||'',t.quadrant,t.done?'TRUE':'FALSE',t.created||'',t.completed||'',t.order||'']);
+  if(tab==='Tasks')return S.tasks.map(t=>[t.id,t.title,t.category,t.due||'',t.quadrant,t.done?'TRUE':'FALSE',t.created||'',t.completed||'',t.order||'',t.effort||'']);
   if(tab==='Notes')return S.notes.map(n=>[n.id,n.type,n.text,n.created||'']);
   if(tab==='Log')return Object.keys(S.log).sort().map(d=>{const l=S.log[d];return [d,l.reading??'',l.journal?'TRUE':'FALSE',l.water??'',l.jobsearch?'TRUE':'FALSE',l.teeth_am?'TRUE':'FALSE',l.teeth_pm?'TRUE':'FALSE',l.shower?'TRUE':'FALSE',l.walks??'',l.assets==null?'':l.assets?'TRUE':'FALSE']});
   if(tab==='Focus')return Object.keys(S.focus).sort().map(d=>[d,S.focus[d]]);
@@ -460,7 +466,7 @@ function fromRows(tab,rows){
       if(!r[0])fixed=true;
       const q=String(r[4]||'').toLowerCase().trim();
       return {id:r[0]||uid(),title:String(r[1]).trim(),category:r[2]||'Personal',due:cleanDate(r[3]),
-        quadrant:QUADS.some(x=>x.k===q)?q:'backlog',done:truthy(r[5]),created:r[6]||S.today,completed:r[7]||'',order:Math.max(0,num(r[8])||0)};
+        quadrant:QUADS.some(x=>x.k===q)?q:'backlog',done:truthy(r[5]),created:r[6]||S.today,completed:r[7]||'',order:Math.max(0,num(r[8])||0),effort:effClean(r[9])};
     });
   }else if(tab==='Notes'){
     S.notes=rows.filter(r=>r&&(r[2]||'').trim()).map(r=>{if(!r[0])fixed=true;return {id:r[0]||uid(),type:['note','link','action'].includes(r[1])?r[1]:'note',text:String(r[2]),created:r[3]||S.today}});
@@ -683,8 +689,17 @@ function inOrder(list){
 }
 // All tasks in one list, in the order they show: the backlog by due date, a quadrant in your order.
 const listOf=q=>{const l=S.tasks.filter(t=>t.quadrant===q);return q==='backlog'?l.sort(taskSort):inOrder(l)};
+/* effort: can this be done sitting down, or does it mean getting up? '' = not tagged yet */
+const EFF=['','seated','up'],effClean=v=>{v=String(v||'').toLowerCase().trim();return v==='seated'||v==='up'?v:''};
+const effOf=t=>isSbq(t.id)?effClean((S.settings.sbqEffort||{})[String(t.id).slice(4)]):effClean(t.effort);
+const effFits=e=>{const f=S.ui.effort;return f==='all'||(f==='none'?!e:e===f)};
+const effBtn=(id,name)=>{const e=effOf({id,effort:(S.tasks.find(t=>t.id===id)||{}).effort});
+  return `<button type="button" class="eff ${e?'e-'+e:''}" data-act="effort" data-id="${esc(id)}" title="${e==='seated'?'Can be done sitting down':e==='up'?'Means getting up':'Not tagged yet'}. Tap to change." aria-label="Effort for ${esc(name)}: ${e||'not tagged'}. Tap to change.">${e||'effort?'}</button>`};
+const effTag=t=>{const e=effOf(t);return e?`<span class="eff e-${e}">${e}</span>`:''};
+const effPills=()=>`<div class="pills"><span class="p-l">Effort</span>${pill('feffort','all','Any',S.ui.effort==='all')}${pill('feffort','seated','Seated',S.ui.effort==='seated')}${pill('feffort','up','Up',S.ui.effort==='up')}${pill('feffort','none','Not tagged',S.ui.effort==='none')}</div>`;
 function passes(t){
   const u=S.ui;
+  if(!effFits(effOf(t)))return false;
   if(u.cat!=='all'&&t.category!==u.cat)return false;
   if(u.status==='open'&&t.done)return false;
   if(u.status==='done'&&!t.done)return false;
@@ -739,12 +754,12 @@ function prioRow(t,i){
   const c=catOf(t.category);
   if(t.sbq)return `<li class="task ${t.done?'done':''}" data-id="${esc(t.id)}"><div class="row"><span class="pn" aria-hidden="true">${i+1}</span>
     <input type="checkbox" data-chg="toggleSbq" data-id="${esc(t.id)}" ${t.done?'checked':''} ${t.closed?'disabled':''} aria-label="Mark done for today: ${esc(t.title)}">
-    <span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">SBQ planner</span>
+    <span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">SBQ planner</span>${effBtn(t.id,t.title)}
     <button type="button" class="icon-btn" data-act="unpick" data-id="${esc(t.id)}" title="Take off today's priorities (the card stays in your planner)" aria-label="Take ${esc(t.title)} off today's priorities">✕</button></div>
     ${t.done&&!t.closed?`<div class="meta sbq-also">Ticked here only. <a href="${PLANNER_URL}" target="_blank" rel="noopener">Also mark it done in the planner</a></div>`:''}</li>`;
   return `<li class="task ${t.done?'done':''}" data-id="${t.id}"><div class="row"><span class="pn" aria-hidden="true">${i+1}</span>
     <input type="checkbox" data-chg="toggleTask" data-id="${t.id}" ${t.done?'checked':''} aria-label="Mark done: ${esc(t.title)}">
-    <span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">${esc(t.category)}</span>${dueHtml(t)}
+    <span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">${esc(t.category)}</span>${effBtn(t.id,t.title)}${dueHtml(t)}
     <button type="button" class="icon-btn" data-act="unpick" data-id="${t.id}" title="Take off today's priorities (the task stays in your list)" aria-label="Take ${esc(t.title)} off today's priorities">✕</button></div></li>`;
 }
 // where: 'mini' = the phone's Today tab, 'tasks' = top of the Tasks card on a computer
@@ -762,7 +777,7 @@ function prioHtml(where){
   if(c)h+=`<div class="prio-note"><span class="meta">${c.ids.length} unfinished from ${dayWord(c.d)}.</span><button type="button" class="btn sm primary" data-act="carryPicks">Carry over</button></div>`;
   h+=`<div class="prio-note"><span class="meta">Pick two or three tasks to focus on today. The rest can wait.</span></div>`;
   if(ideas.length)h+=`<ul class="tasklist prio-sug">${ideas.map(t=>{const k=catOf(t.category);
-    return `<li class="task"><div class="row"><span class="t-title">${esc(t.title)}</span><span class="tag t-${k.color}">${esc(t.category)}</span>${dueHtml(t)}<button type="button" class="btn sm" data-act="pick" data-id="${t.id}" aria-label="Pick ${esc(t.title)} for today">Pick</button></div></li>`}).join('')}</ul>`;
+    return `<li class="task"><div class="row"><span class="t-title">${esc(t.title)}</span><span class="tag t-${k.color}">${esc(t.category)}</span>${effTag(t)}${dueHtml(t)}<button type="button" class="btn sm" data-act="pick" data-id="${t.id}" aria-label="Pick ${esc(t.title)} for today">Pick</button></div></li>`}).join('')}</ul>`;
   h+=`<div class="prio-note"><span class="meta">${ideas.length?'Or tap':'Tap'} the star on any task${where==='mini'?' in the Tasks tab':' in the full list below'}.</span>${browse}</div>`;
   return h;
 }
@@ -912,7 +927,7 @@ function renderMini(){
 function dueHtml(t){
   if(!t.due)return '';
   const tm=ymd(addDays(pd(S.today),1));
-  if(isOver(t))return `<span class="due over">overdue · ${fmtShort(pd(t.due))}</span>`;
+  if(isOver(t))return `<span class="due">due ${fmtShort(pd(t.due))}</span>`;
   if(t.due===S.today)return `<span class="due today">due today</span>`;
   return `<span class="due">${t.due===tm?'tomorrow':fmtShort(pd(t.due))}</span>`;
 }
@@ -921,7 +936,7 @@ function taskHtml(t,compact){
   const star=compact||(t.done&&!pk)?'':`<button type="button" class="star" data-act="pick" data-id="${t.id}" aria-pressed="${pk}" ${full?'disabled':''} title="${pk?'Take off today\'s priorities':full?'You already have three priorities for today':'Pick as a top priority for today'}" aria-label="${pk?'Take '+esc(t.title)+' off today\'s priorities':'Pick '+esc(t.title)+' as a top priority for today'}">${STAR(pk)}</button>`;
   return `<li class="task ${t.done?'done':''}" ${compact?'':'draggable="true"'} data-id="${t.id}">
     <div class="row">${compact?'':`<button type="button" class="grip" title="Drag to move or reorder" aria-label="Move or reorder ${esc(t.title)} (drag, or use the up and down arrow keys)"><svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="2.5" cy="3" r="1.5"/><circle cx="7.5" cy="3" r="1.5"/><circle cx="2.5" cy="8" r="1.5"/><circle cx="7.5" cy="8" r="1.5"/><circle cx="2.5" cy="13" r="1.5"/><circle cx="7.5" cy="13" r="1.5"/></g></svg></button>`}<input type="checkbox" data-chg="toggleTask" data-id="${t.id}" ${t.done?'checked':''} aria-label="Mark done: ${esc(t.title)}">
-      <span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">${esc(t.category)}</span>${dueHtml(t)}${star}
+      <span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">${esc(t.category)}</span>${effBtn(t.id,t.title)}${dueHtml(t)}${star}
       ${compact?'':`<button class="icon-btn" data-act="openTask" data-id="${t.id}" aria-expanded="${open}">${open?'Close':'Edit'}</button>`}</div>
     ${open?`<div class="edit">
       <div class="f"><label for="e-t">Title</label><input type="text" id="e-t" data-chg="editTask" data-f="title" data-id="${t.id}" value="${esc(t.title)}"></div>
@@ -950,8 +965,9 @@ function renderTasks(){
     :`All tasks <span class="meta">${rest} more open</span><span class="chev">Show ▾</span>`;
   $('taskFilters').innerHTML=
     `<div class="pills"><span class="p-l">Filter</span>${pill('fcat','all','All',u.cat==='all')}${S.settings.categories.map(c=>pill('fcat',c.name,c.name,u.cat===c.name,`<span class="dot c-${c.color}"></span>`)).join('')}</div>
-     <div class="pills"><span class="p-l">Status</span>${pill('fstatus','open','Open',u.status==='open')}${pill('fstatus','overdue','Overdue',u.status==='overdue')}${pill('fstatus','done','Done',u.status==='done')}
-       <span class="p-l" style="margin-left:8px">Due</span>${pill('fdue','any','Any time',u.due==='any')}${pill('fdue','today','Today',u.due==='today')}${pill('fdue','week','This week',u.due==='week')}</div>`;
+     <div class="pills"><span class="p-l">Status</span>${pill('fstatus','open','Open',u.status==='open')}${pill('fstatus','overdue','Past due',u.status==='overdue')}${pill('fstatus','done','Done',u.status==='done')}
+       <span class="p-l" style="margin-left:8px">Due</span>${pill('fdue','any','Any time',u.due==='any')}${pill('fdue','today','Today',u.due==='today')}${pill('fdue','week','This week',u.due==='week')}</div>
+     ${effPills()}`;
   const hid=S.tasks.filter(t=>!t.done&&!passes(t)).length;
   if(hid)$('taskFilters').insertAdjacentHTML('beforeend',`<div class="meta">${hid} open task${hid===1?' is':'s are'} hidden by these filters. <button type="button" class="btn sm" data-act="clearFilters">Show all</button></div>`);
   const bl=listOf('backlog').filter(passes);
@@ -1028,18 +1044,21 @@ function plannerTasks(){
   return out.sort((a,b)=>a.g-b.g||a.sort-b.sort);
 }
 function renderPlanner(){
-  const list=plannerTasks(),open=`<a class="btn sm" href="${PLANNER_URL}" target="_blank" rel="noopener">Open planner</a>`,N=5;
+  let left=0;const list=plannerTasks(),open=`<a class="btn sm" href="${PLANNER_URL}" target="_blank" rel="noopener">Open planner</a>`,N=5;
   let h;
   if(!list)h=empty('Open your SBQ planner once in this browser, and its top tasks will show up here.',true);
   else if(!list.length)h=empty('Nothing in progress, scheduled today, or due.',true);
   else{
     // picked cards always show, even when they fall below the first few
-    const full=openPicks().length>=PRIO_MAX,show=list.filter((t,i)=>i<N||isPick(SBQ+t.id));
+    const fit=list.filter(t=>effFits(effOf({id:SBQ+t.id}))),full=openPicks().length>=PRIO_MAX,show=fit.filter((t,i)=>i<N||isPick(SBQ+t.id));
+    left=fit.length-show.length;
     h=`<ul class="tasklist">${show.map(t=>{const pk=isPick(SBQ+t.id),off=!pk&&full;
-      return `<li class="task"><div class="row"><span class="t-title">${esc(t.name)}</span>${t.proj?`<span class="tag t-pink">${esc(t.proj)}</span>`:''}<span class="due ${t.cls}">${esc(t.label)}</span>
-        <button type="button" class="star" data-act="pick" data-id="${esc(SBQ+t.id)}" aria-pressed="${pk}" ${off?'disabled':''} title="${pk?'Take off today\'s priorities':off?'You already have three priorities for today':'Pick as a top priority for today'}" aria-label="${pk?'Take '+esc(t.name)+' off today\'s priorities':'Pick '+esc(t.name)+' as a top priority for today'}">${STAR(pk)}</button></div></li>`}).join('')}</ul>`;
+      return `<li class="task"><div class="row"><span class="t-title">${esc(t.name)}</span>${t.proj?`<span class="tag t-pink">${esc(t.proj)}</span>`:''}${effBtn(SBQ+t.id,t.name)}<span class="due ${t.cls}">${esc(t.label)}</span>
+        <button type="button" class="star" data-act="pick" data-id="${esc(SBQ+t.id)}" aria-pressed="${pk}" ${off?'disabled':''} title="${pk?'Take off today\'s priorities':off?'You already have three priorities for today':'Pick as a top priority for today'}" aria-label="${pk?'Take '+esc(t.name)+' off today\'s priorities':'Pick '+esc(t.name)+' as a top priority for today'}">${STAR(pk)}</button></div></li>`}).join('')}</ul>`||'';
+    if(!show.length)h=empty('No planner tasks match this effort filter.',true);
+    h=effPills()+h;
   }
-  const more=list&&list.length>N?`<span class="meta">${list.length-N} more in the planner</span>`:'';
+  const more=left>0?`<span class="meta">${left} more in the planner</span>`:'';
   $('plannerBody').innerHTML=h+`<div class="pills" style="margin-top:8px">${open}${more}</div><div class="meta" style="margin-top:6px">Shows what the planner last loaded on this device.</div>`;
 }
 
@@ -1141,9 +1160,13 @@ const ACT={
   cal(el){const i=S.ui.hiddenCals.indexOf(el.dataset.v);i<0?S.ui.hiddenCals.push(el.dataset.v):S.ui.hiddenCals.splice(i,1);saveUi();renderSchedule();renderMini();renderStats()},
   newcat(el){S.ui.newCat=el.dataset.v;saveUi();document.querySelectorAll('#newCats .pill').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===S.ui.newCat)));newHint();$('newTitle').focus()},
   fcat(el){S.ui.cat=el.dataset.v;saveUi();renderTasks();newHint()},
-  clearFilters(){S.ui.cat='all';S.ui.status='open';S.ui.due='any';saveUi();renderTasks();newHint()},
+  clearFilters(){S.ui.cat='all';S.ui.status='open';S.ui.due='any';S.ui.effort='all';saveUi();renderTasks();newHint()},
   fstatus(el){S.ui.status=el.dataset.v;saveUi();renderTasks()},
   fdue(el){S.ui.due=el.dataset.v;saveUi();renderTasks()},
+  feffort(el){S.ui.effort=el.dataset.v;saveUi();renderTasks();renderPlanner()},
+  effort(el){const id=el.dataset.id,next=e=>EFF[(EFF.indexOf(effClean(e))+1)%EFF.length];
+    if(isSbq(id)){const m=S.settings.sbqEffort=S.settings.sbqEffort||{},k=id.slice(SBQ.length),v=next(m[k]);if(v)m[k]=v;else delete m[k];save('Settings');renderMini();renderTasks();renderPlanner()}
+    else{const t=task(id);if(!t)return;t.effort=next(t.effort);afterTasks()}},
   pick(el){const id=el.dataset.id,ids=pickIds(S.today).filter(x=>pickItem(x)),i=ids.indexOf(id);
     if(i>=0)ids.splice(i,1);
     else{
