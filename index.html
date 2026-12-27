@@ -176,6 +176,7 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
 button.eff:hover{border-color:var(--lav)}
 .eff.e-seated{border:1px solid transparent;background:var(--t-blue);color:var(--ink)}
 .eff.e-up{border:1px solid transparent;background:var(--t-yellow);color:var(--ink)}
+.eff.e-out{border:1px solid transparent;background:var(--t-mint);color:var(--ink)}
 @media (pointer:coarse){button.eff{padding:3px 10px}}
 .star{flex:none;display:grid;place-items:center;background:none;border:0;border-radius:8px;padding:2px 3px;color:var(--muted)}
 .star[aria-pressed=true]{color:var(--pink)}
@@ -422,7 +423,7 @@ const DEFAULTS=()=>({
   daysOff:[],   // dates (YYYY-MM-DD) with no base schedule
   skipped:{},   // date -> base blocks skipped on that one day
   priorities:{}, // date -> ids of the tasks picked as that day's top priorities (an SBQ planner card is 'sbq:' + its card id)
-  sbqEffort:{}, // SBQ card id -> 'seated' or 'up' (the effort tag for a planner card lives here, never in the planner)
+  sbqEffort:{}, // SBQ card id -> 'seated', 'up' or 'out' (the effort tag for a planner card lives here, never in the planner)
   sbqPins:{}    // SBQ card id -> {name, proj, done}: saved with a pick so it shows on every device; done = the day it was ticked here
 });
 const TABS={
@@ -696,14 +697,14 @@ function inOrder(list){
 }
 // All tasks in one list, in the order they show: the backlog by due date, a quadrant in your order.
 const listOf=q=>{const l=S.tasks.filter(t=>t.quadrant===q);return q==='backlog'?l.sort(taskSort):inOrder(l)};
-/* effort: can this be done sitting down, or does it mean getting up? '' = not tagged yet */
-const EFF=['','seated','up'],effClean=v=>{v=String(v||'').toLowerCase().trim();return v==='seated'||v==='up'?v:''};
+/* effort: can this be done sitting down, does it mean getting up, or is it an errand out of the house? '' = not tagged yet */
+const EFF=['','seated','up','out'],effClean=v=>{v=String(v||'').toLowerCase().trim();return EFF.indexOf(v)>0?v:''};
 const effOf=t=>isSbq(t.id)?effClean((S.settings.sbqEffort||{})[String(t.id).slice(4)]):effClean(t.effort);
 const effFits=e=>{const f=S.ui.effort;return f==='all'||(f==='none'?!e:e===f)};
 const effBtn=(id,name)=>{const e=effOf({id,effort:(S.tasks.find(t=>t.id===id)||{}).effort});
-  return `<button type="button" class="eff ${e?'e-'+e:''}" data-act="effort" data-id="${esc(id)}" title="${e==='seated'?'Can be done sitting down':e==='up'?'Means getting up':'Not tagged yet'}. Tap to change." aria-label="Effort for ${esc(name)}: ${e||'not tagged'}. Tap to change.">${e||'effort?'}</button>`};
+  return `<button type="button" class="eff ${e?'e-'+e:''}" data-act="effort" data-id="${esc(id)}" title="${e==='seated'?'Can be done sitting down':e==='up'?'Means getting up, at home':e==='out'?'An errand out of the house':'Not tagged yet'}. Tap to change." aria-label="Effort for ${esc(name)}: ${e||'not tagged'}. Tap to change.">${e||'effort?'}</button>`};
 const effTag=t=>{const e=effOf(t);return e?`<span class="eff e-${e}">${e}</span>`:''};
-const effPills=()=>`<div class="pills"><span class="p-l">Effort</span>${pill('feffort','all','Any',S.ui.effort==='all')}${pill('feffort','seated','Seated',S.ui.effort==='seated')}${pill('feffort','up','Up',S.ui.effort==='up')}${pill('feffort','none','Not tagged',S.ui.effort==='none')}</div>`;
+const effPills=()=>`<div class="pills"><span class="p-l">Effort</span>${pill('feffort','all','Any',S.ui.effort==='all')}${pill('feffort','seated','Seated',S.ui.effort==='seated')}${pill('feffort','up','Up',S.ui.effort==='up')}${pill('feffort','out','Out',S.ui.effort==='out')}${pill('feffort','none','Not tagged',S.ui.effort==='none')}</div>`;
 function passes(t){
   const u=S.ui;
   if(!effFits(effOf(t)))return false;
