@@ -1300,4 +1300,31 @@ function seedDemo(){
   S.notes=[{id:uid(),type:'note',text:'Ask about swapping the Thursday meeting time',created:d(0)},{id:uid(),type:'action',text:'Book the oil change',created:d(-1)},{id:uid(),type:'link',text:'https://www.example.com/sheet-pan-dinners',created:d(-1)}];
   S.log={};S.focus={};
   for(let i=9;i>=1;i--)S.log[d(-i)]={reading:[25,0,30,20,10,40,0,20,15][i-1],journal:i%3!==0,water:[8,6,8,5,8,7,4,8,6][i-1],jobsearch:i%2===0,teeth_am:true,teeth_pm:i%4!==0,shower:i%2===1,walks:[2,1,2,2,0,1,2,1,2][i-1],assets:i%3===1};
-  S.log[d(0)]={reading:10,journal:false,water:3,jobsearch:false,teeth_am:true,teeth_pm:false,shower:true,walks:1,assets:false}
+  S.log[d(0)]={reading:10,journal:false,water:3,jobsearch:false,teeth_am:true,teeth_pm:false,shower:true,walks:1,assets:false};
+}
+
+/* ===================== boot ===================== */
+function boot(){
+  loadCache();
+  if(S.mode==='google'){S.events=LS.get('events',[]);S.calendars=LS.get('cals',[]);S.eventsAt=LS.get('eventsAt',0)}else demoCalendar();
+  renderTaskForm();renderAll();
+  if(S.mode==='google'){
+    if(tokenOk())refreshAll();
+    else{let n=0;const t=setInterval(()=>{if(gisReady()){clearInterval(t);autoRenew()}else if(++n>40){clearInterval(t);showAuthBanner()}},250)} // wait for Google's script, then renew
+  }
+  setInterval(()=>{ // every minute: move the "now" marker, roll the date over at midnight
+    const t=ymd(new Date());
+    if(t!==S.today){if(S.trackDate===S.today)S.trackDate=t;S.today=t;S.editFocus=false;renderAll();refreshAll()}
+    else{renderHello();renderSchedule();renderMini();renderStats();renderPlanner()}
+    autoRenew();
+  },60000);
+  setInterval(()=>{if(!document.hidden)refreshAll()},5*60000); // every 5 minutes
+  let last=Date.now();
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)return;autoRenew();if(Date.now()-last>60000){last=Date.now();if(tokenOk())refreshAll()}});
+  window.addEventListener('storage',e=>{if(e.key&&e.key.indexOf('ts_')===0){renderPlanner();renderMini();renderTasks()}}); // planner open in another tab: update live
+  window.addEventListener('beforeunload',()=>{if(dirty.size&&tokenOk())flush()});
+}
+boot();
+</script>
+</body>
+</html>
