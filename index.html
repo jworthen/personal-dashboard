@@ -56,6 +56,11 @@ a{color:var(--pink-d)}
 .top-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .sync{font-size:12px;color:var(--muted)}
 .stats{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.energy{margin-bottom:14px}
+.energy .pills{gap:6px 14px}
+.energy .en-g{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.energy .en-l{font-size:12.5px;font-weight:700;color:var(--muted)}
+.energy .pill[aria-pressed=true][data-v=low]{background:var(--t-lav);border-color:var(--lav);color:var(--ink)}
 .stat{flex:1 1 200px;display:flex;align-items:baseline;gap:8px;background:var(--card);border:1px solid var(--rule);border-radius:16px;padding:10px 14px;text-align:left}
 .stat:hover{border-color:var(--pink)}
 .stat b{font:600 22px var(--display)}
@@ -294,6 +299,7 @@ button.eff:hover{border-color:var(--lav)}
 </header>
 
 <div class="stats" id="stats" data-tabs="today"></div>
+<div class="energy" id="energy" data-tabs="today"></div>
 <div id="banner"></div>
 
 <main class="grid">
@@ -429,7 +435,7 @@ const DEFAULTS=()=>({
 const TABS={
   Tasks:['id','title','category','due','quadrant','done','created','completed','order','effort'],
   Notes:['id','type','text','created'],
-  Log:['date','reading','journal','water','jobsearch','teeth_am','teeth_pm','shower','walks','assets'],
+  Log:['date','reading','journal','water','jobsearch','teeth_am','teeth_pm','shower','walks','assets','energy_am','energy_pm'],
   Focus:['date','focus'],
   Settings:['key','value']
 };
@@ -462,7 +468,7 @@ if(S.ui.schedV!==2){if(S.ui.range==='week')S.ui.range='two';S.ui.schedV=2;saveUi
 function toRows(tab){
   if(tab==='Tasks')return S.tasks.map(t=>[t.id,t.title,t.category,t.due||'',t.quadrant,t.done?'TRUE':'FALSE',t.created||'',t.completed||'',t.order||'',t.effort||'']);
   if(tab==='Notes')return S.notes.map(n=>[n.id,n.type,n.text,n.created||'']);
-  if(tab==='Log')return Object.keys(S.log).sort().map(d=>{const l=S.log[d];return [d,l.reading??'',l.journal?'TRUE':'FALSE',l.water??'',l.jobsearch?'TRUE':'FALSE',l.teeth_am?'TRUE':'FALSE',l.teeth_pm?'TRUE':'FALSE',l.shower?'TRUE':'FALSE',l.walks??'',l.assets==null?'':l.assets?'TRUE':'FALSE']});
+  if(tab==='Log')return Object.keys(S.log).sort().map(d=>{const l=S.log[d];return [d,l.reading??'',l.journal?'TRUE':'FALSE',l.water??'',l.jobsearch?'TRUE':'FALSE',l.teeth_am?'TRUE':'FALSE',l.teeth_pm?'TRUE':'FALSE',l.shower?'TRUE':'FALSE',l.walks??'',l.assets==null?'':l.assets?'TRUE':'FALSE',enClean(l.energy_am),enClean(l.energy_pm)]});
   if(tab==='Focus')return Object.keys(S.focus).sort().map(d=>[d,S.focus[d]]);
   if(tab==='Settings')return Object.keys(S.settings).map(k=>[k,JSON.stringify(S.settings[k])]);
   return [];
@@ -479,7 +485,7 @@ function fromRows(tab,rows){
   }else if(tab==='Notes'){
     S.notes=rows.filter(r=>r&&(r[2]||'').trim()).map(r=>{if(!r[0])fixed=true;return {id:r[0]||uid(),type:['note','link','action'].includes(r[1])?r[1]:'note',text:String(r[2]),created:r[3]||S.today}});
   }else if(tab==='Log'){
-    S.log={};rows.forEach(r=>{const d=cleanDate(r&&r[0]);if(d)S.log[d]={reading:num(r[1]),journal:truthy(r[2]),water:num(r[3]),jobsearch:truthy(r[4]),teeth_am:truthy(r[5]),teeth_pm:truthy(r[6]),shower:truthy(r[7]),walks:num(r[8]),assets:r[9]==null||r[9]===''?null:truthy(r[9])}});
+    S.log={};rows.forEach(r=>{const d=cleanDate(r&&r[0]);if(d)S.log[d]={reading:num(r[1]),journal:truthy(r[2]),water:num(r[3]),jobsearch:truthy(r[4]),teeth_am:truthy(r[5]),teeth_pm:truthy(r[6]),shower:truthy(r[7]),walks:num(r[8]),assets:r[9]==null||r[9]===''?null:truthy(r[9]),energy_am:enClean(r[10]),energy_pm:enClean(r[11])}});
   }else if(tab==='Focus'){
     S.focus={};rows.forEach(r=>{const d=cleanDate(r&&r[0]);if(d&&r[1])S.focus[d]=String(r[1])});
   }else if(tab==='Settings'){
@@ -697,14 +703,26 @@ function inOrder(list){
 }
 // All tasks in one list, in the order they show: the backlog by due date, a quadrant in your order.
 const listOf=q=>{const l=S.tasks.filter(t=>t.quadrant===q);return q==='backlog'?l.sort(taskSort):inOrder(l)};
+/* energy: two check-ins a day (morning, afternoon), each low / ok / good. The latest one sets the day's mode.
+   A Low day offers seated tasks only and eases two habits: brushing teeth once counts, and the water goal is 4. */
+const EN=['low','ok','good'],EN_L={low:'Low',ok:'OK',good:'Good'},LOW_WATER=4;
+const enClean=v=>{v=String(v||'').toLowerCase().trim();return EN.includes(v)?v:''};
+const energyOf=d=>{const l=S.log[d]||{};return enClean(l.energy_pm)||enClean(l.energy_am)};
+const lowDay=d=>energyOf(d)==='low';
+let lowAll=false; // on a Low day: "show everything" was tapped, so the seated-only limit is lifted for now
+const lowNow=()=>lowDay(S.today)&&!lowAll;
+const effFilter=()=>lowNow()?'seated':S.ui.effort;
+const waterGoal=d=>{const g=goals().water;return lowDay(d)?Math.min(g,LOW_WATER):g};
 /* effort: can this be done sitting down, does it mean getting up, or is it an errand out of the house? '' = not tagged yet */
 const EFF=['','seated','up','out'],effClean=v=>{v=String(v||'').toLowerCase().trim();return EFF.indexOf(v)>0?v:''};
 const effOf=t=>isSbq(t.id)?effClean((S.settings.sbqEffort||{})[String(t.id).slice(4)]):effClean(t.effort);
-const effFits=e=>{const f=S.ui.effort;return f==='all'||(f==='none'?!e:e===f)};
+const effFits=e=>{const f=effFilter();return f==='all'||(f==='none'?!e:e===f)};
 const effBtn=(id,name)=>{const e=effOf({id,effort:(S.tasks.find(t=>t.id===id)||{}).effort});
   return `<button type="button" class="eff ${e?'e-'+e:''}" data-act="effort" data-id="${esc(id)}" title="${e==='seated'?'Can be done sitting down':e==='up'?'Means getting up, at home':e==='out'?'An errand out of the house':'Not tagged yet'}. Tap to change." aria-label="Effort for ${esc(name)}: ${e||'not tagged'}. Tap to change.">${e||'effort?'}</button>`};
 const effTag=t=>{const e=effOf(t);return e?`<span class="eff e-${e}">${e}</span>`:''};
-const effPills=()=>`<div class="pills"><span class="p-l">Effort</span>${pill('feffort','all','Any',S.ui.effort==='all')}${pill('feffort','seated','Seated',S.ui.effort==='seated')}${pill('feffort','up','Up',S.ui.effort==='up')}${pill('feffort','out','Out',S.ui.effort==='out')}${pill('feffort','none','Not tagged',S.ui.effort==='none')}</div>`;
+const effPills=()=>lowNow()?`<div class="pills"><span class="p-l">Effort</span><span class="meta">Low-energy day: seated tasks only.</span><button type="button" class="btn sm" data-act="lowAll">Show everything</button></div>`
+  :effPillsAll()+(lowDay(S.today)?`<div class="pills"><button type="button" class="btn sm" data-act="lowAll">Back to seated only</button></div>`:'');
+const effPillsAll=()=>`<div class="pills"><span class="p-l">Effort</span>${pill('feffort','all','Any',S.ui.effort==='all')}${pill('feffort','seated','Seated',S.ui.effort==='seated')}${pill('feffort','up','Up',S.ui.effort==='up')}${pill('feffort','out','Out',S.ui.effort==='out')}${pill('feffort','none','Not tagged',S.ui.effort==='none')}</div>`;
 function passes(t){
   const u=S.ui;
   if(!effFits(effOf(t)))return false;
@@ -756,7 +774,9 @@ function carryFrom(){
 }
 const dayWord=d=>d===ymd(addDays(pd(S.today),-1))?'yesterday':pd(d).toLocaleDateString([],{weekday:'long'});
 // Ideas when nothing is picked yet: Do first and anything due, then Schedule.
-const prioIdeas=n=>{const seen=new Set();return topTasks(20).concat(listOf('schedule').filter(t=>!t.done)).filter(t=>!isPick(t.id)&&!seen.has(t.id)&&seen.add(t.id)).slice(0,n)};
+const prioIdeas=n=>{const seen=new Set();let c=topTasks(20).concat(listOf('schedule').filter(t=>!t.done));
+  if(lowNow())c=c.concat(listOf('backlog'),listOf('delegate')).filter(t=>!t.done&&effOf(t)==='seated');
+  return c.filter(t=>!isPick(t.id)&&!seen.has(t.id)&&seen.add(t.id)).slice(0,n)};
 const STAR=on=>`<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" fill="${on?'currentColor':'none'}" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
 function prioRow(t,i){
   const c=catOf(t.category);
@@ -783,7 +803,8 @@ function prioHtml(where){
   }
   const c=carryFrom(),ideas=prioIdeas(3);
   if(c)h+=`<div class="prio-note"><span class="meta">${c.ids.length} unfinished from ${dayWord(c.d)}.</span><button type="button" class="btn sm primary" data-act="carryPicks">Carry over</button></div>`;
-  h+=`<div class="prio-note"><span class="meta">Pick two or three tasks to focus on today. The rest can wait.</span></div>`;
+  h+=`<div class="prio-note"><span class="meta">${lowNow()?'Low-energy day. Pick up to three things you can do sitting down. The rest can wait.':'Pick two or three tasks to focus on today. The rest can wait.'}</span></div>`;
+  if(lowNow()&&!ideas.length)h+=`<div class="prio-note"><span class="meta">No open tasks are tagged seated yet. Tap the effort chip on a few tasks and they will show up here.</span></div>`;
   if(ideas.length)h+=`<ul class="tasklist prio-sug">${ideas.map(t=>{const k=catOf(t.category);
     return `<li class="task"><div class="row"><span class="t-title">${esc(t.title)}</span><span class="tag t-${k.color}">${esc(t.category)}</span>${effTag(t)}${dueHtml(t)}<button type="button" class="btn sm" data-act="pick" data-id="${t.id}" aria-label="Pick ${esc(t.title)} for today">Pick</button></div></li>`}).join('')}</ul>`;
   h+=`<div class="prio-note"><span class="meta">${ideas.length?'Or tap':'Tap'} the star on any task${where==='mini'?' in the Tasks tab':' in the full list below'}.</span>${browse}</div>`;
@@ -791,15 +812,15 @@ function prioHtml(where){
 }
 
 const goals=()=>Object.assign({water:8,reading:20,walks:2},S.settings.goals);
-function logOf(d,make){if(!S.log[d]&&make)S.log[d]={reading:null,journal:false,water:null,jobsearch:false,teeth_am:false,teeth_pm:false,shower:false,walks:null,assets:null};return S.log[d]}
+function logOf(d,make){if(!S.log[d]&&make)S.log[d]={reading:null,journal:false,water:null,jobsearch:false,teeth_am:false,teeth_pm:false,shower:false,walks:null,assets:null,energy_am:'',energy_pm:''};return S.log[d]}
 // level: null = no entry, 0 = not done, 1 = partly, 2 = done
 function level(k,d){
   const l=S.log[d],g=goals();if(!l)return null;
   if(k==='reading')return l.reading==null?null:l.reading>=g.reading?2:l.reading>0?1:0;
-  if(k==='water')return l.water==null?null:l.water>=g.water?2:l.water>0?1:0;
+  if(k==='water')return l.water==null?null:l.water>=waterGoal(d)?2:l.water>0?1:0;
   if(k==='walks')return l.walks==null?null:l.walks>=g.walks?2:l.walks>0?1:0;
   if(k==='assets')return l.assets==null?null:l.assets?2:0;
-  if(k==='teeth')return (l.teeth_am?1:0)+(l.teeth_pm?1:0);
+  if(k==='teeth')return lowDay(d)?(l.teeth_am||l.teeth_pm?2:0):(l.teeth_am?1:0)+(l.teeth_pm?1:0);
   return l[k]?2:0;
 }
 // A tracker added after the others only counts toward the score from the first day it was logged.
@@ -808,8 +829,9 @@ function dayScore(d){
   const wd=pd(d).getDay()%6!==0&&!isOff(d),l=S.log[d]||{},g=goals();let hit=0,poss=6;
   if(d>=since('walks')){poss++;if((l.walks||0)>=g.walks)hit++}
   if(d>=since('assets')){poss++;if(l.assets)hit++}
-  if((l.reading||0)>=g.reading)hit++; if(l.journal)hit++; if((l.water||0)>=g.water)hit++;
-  if(l.teeth_am)hit++; if(l.teeth_pm)hit++; if(l.shower)hit++;
+  if((l.reading||0)>=g.reading)hit++; if(l.journal)hit++; if((l.water||0)>=waterGoal(d))hit++;
+  if(lowDay(d)){poss--;if(l.teeth_am||l.teeth_pm)hit++}else{if(l.teeth_am)hit++; if(l.teeth_pm)hit++} // Low day: brushing once is the whole goal
+  if(l.shower)hit++;
   if(wd){poss++;if(l.jobsearch)hit++}
   return [hit,poss];
 }
@@ -853,6 +875,11 @@ function renderTop(){
       <div class="suggest">Idea: <b>${esc(sug)}</b> <button type="button" class="btn sm" data-act="useFocus">Use this</button> <button type="button" class="icon-btn" data-act="nextFocus">Another</button></div>`;
   }
   renderStats();
+}
+function renderEnergy(){
+  const l=S.log[S.today]||{},grp=(act,label,cur)=>`<span class="en-g" role="group" aria-label="${label} energy"><span class="en-l">${label}</span>${EN.map(v=>pill(act,v,EN_L[v],cur===v)).join('')}</span>`;
+  $('energy').innerHTML=`<div class="pills"><span class="p-l">Energy</span>${grp('enAm','Morning',enClean(l.energy_am))}${grp('enPm','Afternoon',enClean(l.energy_pm))}</div>`
+    +(lowDay(S.today)?`<div class="meta" style="margin-top:4px">Low-energy day: seated tasks only, brushing once counts, water goal ${waterGoal(S.today)}. Change it any time.</div>`:'');
 }
 function renderStats(){
   const open=S.tasks.filter(t=>!t.done),pins=S.settings.sbqPins||{},doneToday=S.tasks.filter(t=>t.done&&t.completed===S.today).length+Object.keys(pins).filter(k=>pins[k].done===S.today).length;
@@ -987,21 +1014,21 @@ function renderTasks(){
 
 /* ===================== render: trackers ===================== */
 function renderTrackers(){
-  const d=S.trackDate,l=S.log[d]||{},g=goals(),isT=d===S.today,water=l.water||0,walks=l.walks||0;
+  const d=S.trackDate,l=S.log[d]||{},g=goals(),isT=d===S.today,water=l.water||0,walks=l.walks||0,gw=waterGoal(d),low=lowDay(d);
   const tog=(k,label)=>`<button type="button" class="tog" data-act="tog" data-k="${k}" aria-pressed="${l[k]?'true':'false'}">${l[k]?'✓ ':''}${label}</button>`;
   let h=`<div class="pills" style="margin-bottom:8px"><span class="p-l">Logging for</span><b>${isT?'Today':fmtDay(pd(d))}</b>${isT?'':`<button class="btn sm" data-act="trackDay" data-v="${S.today}">Back to today</button>`}</div>
   <div class="trk">
     <div class="line"><span class="name">Reading</span><span class="val">${l.reading==null?'':l.reading}<span class="meta"> ${l.reading==null?'no entry':'of '+g.reading+' min'}</span></span>
       <button class="step" data-act="read" data-v="-5" aria-label="Reading minus 5 minutes">−</button><button class="btn sm" data-act="read" data-v="5" aria-label="Add 5 minutes of reading">+5</button><button class="btn sm" data-act="read" data-v="15" aria-label="Add 15 minutes of reading">+15</button></div>
-    <div class="line"><span class="name">Water</span><span class="val">${water}<span class="meta"> of ${g.water}</span></span>
+    <div class="line"><span class="name">Water</span><span class="val">${water}<span class="meta"> of ${gw}${low&&gw<g.water?' today':''}</span></span>
       <button class="step" data-act="water" data-v="-1" aria-label="One less glass">−</button><button class="step" data-act="water" data-v="1" aria-label="Add a glass of water">+</button>
-      <span class="drops" aria-hidden="true">${Array.from({length:g.water},(_,i)=>`<i class="${i<water?'on':''}"></i>`).join('')}</span></div>
+      <span class="drops" aria-hidden="true">${Array.from({length:Math.max(gw,Math.min(water,g.water))},(_,i)=>`<i class="${i<water?'on':''}"></i>`).join('')}</span></div>
     <div class="line"><span class="name">Walks</span><span class="val">${walks}<span class="meta"> of ${g.walks}</span></span>
       <button class="step" data-act="walks" data-v="-1" aria-label="One less walk">−</button><button class="step" data-act="walks" data-v="1" aria-label="Add a walk">+</button>
       <span class="drops walk" aria-hidden="true">${Array.from({length:g.walks},(_,i)=>`<i class="${i<walks?'on':''}"></i>`).join('')}</span></div>
     <div class="line"><span class="name">Journaling</span>${tog('journal','Done')}<span class="meta">${streak('journal')} day streak</span></div>
     <div class="line"><span class="name">Job search</span>${tog('jobsearch','Done')}<span class="meta">weekdays</span></div>
-    <div class="line"><span class="name">Brush teeth</span>${tog('teeth_am','Morning')}${tog('teeth_pm','Evening')}</div>
+    <div class="line"><span class="name">Brush teeth</span>${tog('teeth_am','Morning')}${tog('teeth_pm','Evening')}${low?'<span class="meta">once is enough today</span>':''}</div>
     <div class="line"><span class="name">Shower</span>${tog('shower','Done')}</div>
     <div class="line"><span class="name">SBQ asset library</span>${tog('assets','Done')}</div>
   </div>`;
@@ -1120,8 +1147,14 @@ function renderSettings(){
 function renderAll(){
   document.querySelectorAll('.card').forEach(c=>{const on=S.ui.collapsed.includes(c.id);c.classList.toggle('collapsed',on);const b=c.querySelector('[data-act=collapse]');if(b){b.textContent=on?'Show':'Hide';b.setAttribute('aria-expanded',String(!on))}});
   document.querySelectorAll('.tabs button').forEach(b=>b.dataset.tab===document.body.dataset.tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
-  renderTop();renderSchedule();renderMini();renderTasks();renderTrackers();renderPlanner();renderNotes();setSync();
+  renderTop();renderEnergy();renderSchedule();renderMini();renderTasks();renderTrackers();renderPlanner();renderNotes();setSync();
   if(!$('banner').querySelector('[role=alert]'))banner('');
+}
+// One tap sets a check-in; tapping the same one again clears it.
+function setEnergy(k,v){
+  const l=logOf(S.today,true);l[k]=enClean(l[k])===v?'':v;lowAll=false;
+  if(lowDay(S.today))allOpen=false; // fold the rest of the task list away
+  save('Log');renderAll();
 }
 const afterTasks=()=>{save('Tasks');renderTop();renderSchedule();renderMini();renderTasks()};
 function afterDay(){ // drop entries for days already gone, then save and redraw
@@ -1168,7 +1201,10 @@ const ACT={
   cal(el){const i=S.ui.hiddenCals.indexOf(el.dataset.v);i<0?S.ui.hiddenCals.push(el.dataset.v):S.ui.hiddenCals.splice(i,1);saveUi();renderSchedule();renderMini();renderStats()},
   newcat(el){S.ui.newCat=el.dataset.v;saveUi();document.querySelectorAll('#newCats .pill').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===S.ui.newCat)));newHint();$('newTitle').focus()},
   fcat(el){S.ui.cat=el.dataset.v;saveUi();renderTasks();newHint()},
-  clearFilters(){S.ui.cat='all';S.ui.status='open';S.ui.due='any';S.ui.effort='all';saveUi();renderTasks();newHint()},
+  clearFilters(){S.ui.cat='all';S.ui.status='open';S.ui.due='any';S.ui.effort='all';lowAll=true;saveUi();renderTasks();renderMini();renderPlanner();newHint()},
+  lowAll(){lowAll=!lowAll;renderTasks();renderMini();renderPlanner()},
+  enAm(el){setEnergy('energy_am',el.dataset.v)},
+  enPm(el){setEnergy('energy_pm',el.dataset.v)},
   fstatus(el){S.ui.status=el.dataset.v;saveUi();renderTasks()},
   fdue(el){S.ui.due=el.dataset.v;saveUi();renderTasks()},
   feffort(el){S.ui.effort=el.dataset.v;saveUi();renderTasks();renderPlanner()},
