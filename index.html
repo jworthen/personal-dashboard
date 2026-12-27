@@ -249,7 +249,14 @@ button.eff:hover{border-color:var(--lav)}
 @media (max-width:860px){
   body{padding-bottom:86px}
   .top{grid-template-columns:1fr auto}
-  .focus{grid-column:1/-1;grid-row:2}
+  /* greeting gets the full width of its own line, so it never wraps beside the buttons */
+  .top{row-gap:0}
+  .date{display:contents}
+  .hello{grid-column:1/-1;grid-row:1}
+  .date .dow{grid-column:1;grid-row:2;align-self:end}
+  .date h1{grid-column:1;grid-row:3;align-self:start}
+  .top-actions{grid-column:2;grid-row:2/span 2}
+  .focus{grid-column:1/-1;grid-row:4;margin-top:12px}
   .sync{display:none}
   .grid{grid-template-columns:minmax(0,1fr)}
   #mini{display:block;order:-2}
@@ -828,7 +835,7 @@ const suggestion=()=>INTENTIONS[(Math.round(+pd(S.today)/864e5)+sugOffset)%INTEN
 /* ===================== render: top ===================== */
 function renderHello(){
   const h=new Date().getHours(),n=String(S.settings.name||'').trim();
-  $('hello').textContent=(h>=5&&h<12?'Good morning':h>=12&&h<17?'Good afternoon':'Good evening')+(n?', '+n:'')+' ♡';
+  $('hello').textContent=(h>=5&&h<12?'Good morning':h>=12&&h<17?'Good afternoon':'Good evening')+(n?', '+n:'')+'\u00A0♡'; // non-breaking space: the heart never drops to a line by itself
 }
 function renderTop(){
   const now=new Date();renderHello();
