@@ -171,6 +171,7 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
 .task.done .pn{background:var(--t-mint);color:var(--mint-d)}
 .prio-note{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .prio-sug{margin-top:6px}
+.sbq-also{margin:2px 0 4px 30px}
 .star{flex:none;display:grid;place-items:center;background:none;border:0;border-radius:8px;padding:2px 3px;color:var(--muted)}
 .star[aria-pressed=true]{color:var(--pink)}
 .star:hover:not(:disabled){color:var(--pink-d);background:var(--t-pink)}
@@ -320,7 +321,7 @@ input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border-left:
 
   <div class="col side">
     <section class="card" id="planner" data-tabs="today">
-      <div class="card-h"><h2>SBQ planner</h2><span class="upd">view only</span>
+      <div class="card-h"><h2>SBQ planner</h2><span class="upd">pick for today</span>
         <button class="icon-btn" data-act="plannerRefresh">↻ Refresh</button>
         <button class="icon-btn" data-act="collapse" data-id="planner">Hide</button></div>
       <div class="card-b" id="plannerBody"></div>
@@ -408,7 +409,8 @@ const DEFAULTS=()=>({
   name:'Jenn',
   daysOff:[],   // dates (YYYY-MM-DD) with no base schedule
   skipped:{},   // date -> base blocks skipped on that one day
-  priorities:{} // date -> ids of the tasks picked as that day's top priorities
+  priorities:{}, // date -> ids of the tasks picked as that day's top priorities (an SBQ planner card is 'sbq:' + its card id)
+  sbqPins:{}    // SBQ card id -> {name, proj, done}: saved with a pick so it shows on every device; done = the day it was ticked here
 });
 const TABS={
   Tasks:['id','title','category','due','quadrant','done','created','completed','order'],
@@ -703,19 +705,30 @@ function feedTasks(b){
 const PRIO_MAX=3; // at most three unfinished picks at a time (finished ones stay on the list, ticked)
 let allOpen=false; // desktop: the rest of the tasks start collapsed every time the dashboard opens
 const pickIds=d=>((S.settings.priorities||{})[d]||[]);
-const picks=()=>pickIds(S.today).map(id=>S.tasks.find(t=>t.id===id)).filter(Boolean);
+const SBQ='sbq:',isSbq=id=>String(id).indexOf(SBQ)===0;
+// A picked SBQ planner card, shaped like a task. Ticking it here never touches the planner or Trello.
+function sbqItem(id){
+  const cid=String(id).slice(SBQ.length),pin=(S.settings.sbqPins||{})[cid];if(!pin)return null;
+  const live=plannerCard(cid),closed=!!(live&&live.completed);
+  return {id,sbq:true,title:String((live&&live.name)||pin.name||'(untitled)'),category:'SBQ',due:'',done:!!pin.done||closed,closed};
+}
+const pickItem=id=>isSbq(id)?sbqItem(id):S.tasks.find(t=>t.id===id);
+const picks=()=>pickIds(S.today).map(pickItem).filter(Boolean);
 const openPicks=()=>picks().filter(t=>!t.done);
 const isPick=id=>pickIds(S.today).includes(id);
 function setPicks(ids){
   const p=Object.assign({},S.settings.priorities),cut=ymd(addDays(pd(S.today),-14));
   Object.keys(p).forEach(k=>{if(k<cut)delete p[k]}); // keep two weeks, enough to carry over after a break
-  p[S.today]=ids;S.settings.priorities=p;save('Settings');renderMini();renderTasks();
+  p[S.today]=ids;S.settings.priorities=p;
+  const used=new Set();Object.keys(p).forEach(k=>p[k].forEach(id=>{if(isSbq(id))used.add(id.slice(SBQ.length))}));
+  const pins=S.settings.sbqPins||{};Object.keys(pins).forEach(k=>{if(!used.has(k))delete pins[k]}); // forget cards no longer picked on any kept day
+  save('Settings');renderMini();renderTasks();renderPlanner();renderStats();
 }
 // The last day in the past week with picks still unfinished, offered until you set today's list.
 function carryFrom(){
   const p=S.settings.priorities||{};if(p[S.today])return null;
   const cut=ymd(addDays(pd(S.today),-7)),d=Object.keys(p).filter(k=>k<S.today&&k>=cut).sort().pop();if(!d)return null;
-  const ids=p[d].filter(id=>{const t=S.tasks.find(x=>x.id===id);return t&&!t.done}).slice(0,PRIO_MAX);
+  const ids=p[d].filter(id=>{const t=pickItem(id);return t&&!t.done}).slice(0,PRIO_MAX);
   return ids.length?{d,ids}:null;
 }
 const dayWord=d=>d===ymd(addDays(pd(S.today),-1))?'yesterday':pd(d).toLocaleDateString([],{weekday:'long'});
@@ -724,6 +737,11 @@ const prioIdeas=n=>{const seen=new Set();return topTasks(20).concat(listOf('sche
 const STAR=on=>`<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" fill="${on?'currentColor':'none'}" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
 function prioRow(t,i){
   const c=catOf(t.category);
+  if(t.sbq)return `<li class="task ${t.done?'done':''}" data-id="${esc(t.id)}"><div class="row"><span class="pn" aria-hidden="true">${i+1}</span>
+    <input type="checkbox" data-chg="toggleSbq" data-id="${esc(t.id)}" ${t.done?'checked':''} ${t.closed?'disabled':''} aria-label="Mark done for today: ${esc(t.title)}">
+    <span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">SBQ planner</span>
+    <button type="button" class="icon-btn" data-act="unpick" data-id="${esc(t.id)}" title="Take off today's priorities (the card stays in your planner)" aria-label="Take ${esc(t.title)} off today's priorities">✕</button></div>
+    ${t.done&&!t.closed?`<div class="meta sbq-also">Ticked here only. <a href="${PLANNER_URL}" target="_blank" rel="noopener">Also mark it done in the planner</a></div>`:''}</li>`;
   return `<li class="task ${t.done?'done':''}" data-id="${t.id}"><div class="row"><span class="pn" aria-hidden="true">${i+1}</span>
     <input type="checkbox" data-chg="toggleTask" data-id="${t.id}" ${t.done?'checked':''} aria-label="Mark done: ${esc(t.title)}">
     <span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">${esc(t.category)}</span>${dueHtml(t)}
@@ -814,11 +832,11 @@ function renderTop(){
   renderStats();
 }
 function renderStats(){
-  const open=S.tasks.filter(t=>!t.done),over=open.filter(isOver).length,doneToday=S.tasks.filter(t=>t.done&&t.completed===S.today).length;
+  const open=S.tasks.filter(t=>!t.done),pins=S.settings.sbqPins||{},doneToday=S.tasks.filter(t=>t.done&&t.completed===S.today).length+Object.keys(pins).filter(k=>pins[k].done===S.today).length;
   const today=pd(S.today),timed=eventsOn(today).filter(e=>!e.allDay),next=timed.find(e=>e.start>Date.now());
   const pct=weekScore();
   $('stats').innerHTML=
-    `<button class="stat" data-act="go" data-to="tasks" data-tab="tasks" data-status="done"><b>${doneToday}</b><span class="s-l">task${doneToday===1?'':'s'} done today</span><span class="s-x">${open.length} still open${over?', '+over+' overdue':''}</span></button>
+    `<button class="stat" data-act="go" data-to="tasks" data-tab="tasks" data-status="done"><b>${doneToday}</b><span class="s-l">task${doneToday===1?'':'s'} done today</span><span class="s-x">${open.length} still open</span></button>
      <button class="stat" data-act="go" data-to="sched" data-tab="schedule"><b>${timed.length}</b><span class="s-l">meeting${timed.length===1?'':'s'} today</span><span class="s-x">${next?'next at '+fmtClock(next.start):timed.length?'all done for today':'clear calendar'}</span></button>
      <button class="stat" data-act="go" data-to="track" data-tab="today"><b>${pct}%</b><span class="s-l">habits this week</span><span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></button>`;
 }
@@ -980,13 +998,18 @@ function renderTrackers(){
   $('trackBody').innerHTML=h;
 }
 
-/* ===================== SBQ planner (view only) =====================
+/* ===================== SBQ planner (read only) =====================
    The TaskScheduler app lives on this same site, so the browser lets this page read what it
-   last saved on this device. Nothing here writes to the planner or to Trello. */
+   last saved on this device. Nothing here writes to the planner or to Trello: picking a card
+   for today only saves its id and name in this dashboard's own Settings. */
 const PLANNER_URL='https://jworthen.github.io/TaskScheduler/';
-function plannerTasks(){
+function plannerCache(){
   let c;try{c=JSON.parse(localStorage.getItem('ts_trello_cache')||'null')}catch(e){c=null}
-  if(!c||!Array.isArray(c.tasks))return null;
+  return c&&Array.isArray(c.tasks)?c:null;
+}
+const plannerCard=id=>{const c=plannerCache();return c?c.tasks.find(t=>t&&t.id===id)||null:null};
+function plannerTasks(){
+  const c=plannerCache();if(!c)return null;
   const proj={};(c.projects||[]).forEach(p=>{if(p)proj[p.id]=p.name});
   const meta=id=>{try{return JSON.parse(localStorage.getItem('ts_sched_'+id)||'{}')||{}}catch(e){return {}}};
   const ms=v=>{const n=v?+new Date(v):NaN;return isFinite(n)?n:null};
@@ -997,10 +1020,10 @@ function plannerTasks(){
     let g,sort,label,cls='';
     if((m.status||t.status)==='active'){g=0;sort=st??9e15;label='in progress';cls='today'}
     else if(st!=null&&st>=t0&&st<t1){g=1;sort=st;label='today '+fmtClock(st);cls='today'}
-    else if(due!=null&&due<t0){g=2;sort=(rank[pr]??1)*1e15+due;label='overdue · '+fmtShort(new Date(due));cls='over'}
+    else if(due!=null&&due<t0){g=2;sort=(rank[pr]??1)*1e15+due;label='due '+fmtShort(new Date(due))}
     else if(due!=null&&due<wk){g=3;sort=due;label=due<t1?'due today':'due '+new Date(due).toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})}
     else return;
-    out.push({g,sort,label,cls,name:String(t.name||'(untitled)'),proj:String(proj[t.projectId]||'')});
+    out.push({id:String(t.id),g,sort,label,cls,name:String(t.name||'(untitled)'),proj:String(proj[t.projectId]||'')});
   });
   return out.sort((a,b)=>a.g-b.g||a.sort-b.sort);
 }
@@ -1008,8 +1031,14 @@ function renderPlanner(){
   const list=plannerTasks(),open=`<a class="btn sm" href="${PLANNER_URL}" target="_blank" rel="noopener">Open planner</a>`,N=5;
   let h;
   if(!list)h=empty('Open your SBQ planner once in this browser, and its top tasks will show up here.',true);
-  else if(!list.length)h=empty('Nothing in progress, scheduled today, overdue, or due this week.',true);
-  else h=`<ul class="tasklist">${list.slice(0,N).map(t=>`<li class="task"><div class="row"><span class="t-title">${esc(t.name)}</span>${t.proj?`<span class="tag t-pink">${esc(t.proj)}</span>`:''}<span class="due ${t.cls}">${esc(t.label)}</span></div></li>`).join('')}</ul>`;
+  else if(!list.length)h=empty('Nothing in progress, scheduled today, or due.',true);
+  else{
+    // picked cards always show, even when they fall below the first few
+    const full=openPicks().length>=PRIO_MAX,show=list.filter((t,i)=>i<N||isPick(SBQ+t.id));
+    h=`<ul class="tasklist">${show.map(t=>{const pk=isPick(SBQ+t.id),off=!pk&&full;
+      return `<li class="task"><div class="row"><span class="t-title">${esc(t.name)}</span>${t.proj?`<span class="tag t-pink">${esc(t.proj)}</span>`:''}<span class="due ${t.cls}">${esc(t.label)}</span>
+        <button type="button" class="star" data-act="pick" data-id="${esc(SBQ+t.id)}" aria-pressed="${pk}" ${off?'disabled':''} title="${pk?'Take off today\'s priorities':off?'You already have three priorities for today':'Pick as a top priority for today'}" aria-label="${pk?'Take '+esc(t.name)+' off today\'s priorities':'Pick '+esc(t.name)+' as a top priority for today'}">${STAR(pk)}</button></div></li>`}).join('')}</ul>`;
+  }
   const more=list&&list.length>N?`<span class="meta">${list.length-N} more in the planner</span>`:'';
   $('plannerBody').innerHTML=h+`<div class="pills" style="margin-top:8px">${open}${more}</div><div class="meta" style="margin-top:6px">Shows what the planner last loaded on this device.</div>`;
 }
@@ -1115,9 +1144,18 @@ const ACT={
   clearFilters(){S.ui.cat='all';S.ui.status='open';S.ui.due='any';saveUi();renderTasks();newHint()},
   fstatus(el){S.ui.status=el.dataset.v;saveUi();renderTasks()},
   fdue(el){S.ui.due=el.dataset.v;saveUi();renderTasks()},
-  pick(el){const id=el.dataset.id,ids=pickIds(S.today).filter(x=>task(x)),i=ids.indexOf(id);
-    if(i>=0)ids.splice(i,1);else{if(openPicks().length>=PRIO_MAX)return;ids.push(id)}setPicks(ids)},
-  unpick(el){setPicks(pickIds(S.today).filter(x=>x!==el.dataset.id&&task(x)))},
+  pick(el){const id=el.dataset.id,ids=pickIds(S.today).filter(x=>pickItem(x)),i=ids.indexOf(id);
+    if(i>=0)ids.splice(i,1);
+    else{
+      if(openPicks().length>=PRIO_MAX)return;
+      if(isSbq(id)){ // keep the card's name with the pick, so it shows on devices that have not opened the planner
+        const cid=id.slice(SBQ.length),c=(plannerTasks()||[]).find(t=>t.id===cid);if(!c)return;
+        (S.settings.sbqPins=S.settings.sbqPins||{})[cid]={name:c.name,proj:c.proj,done:''};
+      }
+      ids.push(id);
+    }
+    setPicks(ids)},
+  unpick(el){setPicks(pickIds(S.today).filter(x=>x!==el.dataset.id&&pickItem(x)))},
   carryPicks(){const c=carryFrom();if(c)setPicks(c.ids)},
   allTasks(){allOpen=!allOpen;renderTasks()},
   openTask(el){S.openTask=S.openTask===el.dataset.id?null:el.dataset.id;renderTasks()},
@@ -1145,6 +1183,7 @@ function afterSettings(redraw){
 }
 const CHG={
   toggleTask(el){const t=task(el.dataset.id);if(!t)return;t.done=el.checked;t.completed=t.done?S.today:'';afterTasks()},
+  toggleSbq(el){const p=(S.settings.sbqPins||{})[String(el.dataset.id).slice(SBQ.length)];if(!p)return;p.done=el.checked?S.today:'';save('Settings');renderMini();renderTasks();renderPlanner();renderStats()},
   editTask(el){const t=task(el.dataset.id);if(!t)return;const v=el.value.trim();if(el.dataset.f==='title'&&!v){el.value=t.title;return}const f=el.dataset.f;changeTask(t.id,t=>{t[f]=v})},
   calOn(el){S.settings.calendars[el.dataset.id]=el.checked;save('Settings');refreshAll('cal')},
   name(el){S.settings.name=el.value.trim();save('Settings');renderHello()},
@@ -1261,31 +1300,4 @@ function seedDemo(){
   S.notes=[{id:uid(),type:'note',text:'Ask about swapping the Thursday meeting time',created:d(0)},{id:uid(),type:'action',text:'Book the oil change',created:d(-1)},{id:uid(),type:'link',text:'https://www.example.com/sheet-pan-dinners',created:d(-1)}];
   S.log={};S.focus={};
   for(let i=9;i>=1;i--)S.log[d(-i)]={reading:[25,0,30,20,10,40,0,20,15][i-1],journal:i%3!==0,water:[8,6,8,5,8,7,4,8,6][i-1],jobsearch:i%2===0,teeth_am:true,teeth_pm:i%4!==0,shower:i%2===1,walks:[2,1,2,2,0,1,2,1,2][i-1],assets:i%3===1};
-  S.log[d(0)]={reading:10,journal:false,water:3,jobsearch:false,teeth_am:true,teeth_pm:false,shower:true,walks:1,assets:false};
-}
-
-/* ===================== boot ===================== */
-function boot(){
-  loadCache();
-  if(S.mode==='google'){S.events=LS.get('events',[]);S.calendars=LS.get('cals',[]);S.eventsAt=LS.get('eventsAt',0)}else demoCalendar();
-  renderTaskForm();renderAll();
-  if(S.mode==='google'){
-    if(tokenOk())refreshAll();
-    else{let n=0;const t=setInterval(()=>{if(gisReady()){clearInterval(t);autoRenew()}else if(++n>40){clearInterval(t);showAuthBanner()}},250)} // wait for Google's script, then renew
-  }
-  setInterval(()=>{ // every minute: move the "now" marker, roll the date over at midnight
-    const t=ymd(new Date());
-    if(t!==S.today){if(S.trackDate===S.today)S.trackDate=t;S.today=t;S.editFocus=false;renderAll();refreshAll()}
-    else{renderHello();renderSchedule();renderMini();renderStats();renderPlanner()}
-    autoRenew();
-  },60000);
-  setInterval(()=>{if(!document.hidden)refreshAll()},5*60000); // every 5 minutes
-  let last=Date.now();
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)return;autoRenew();if(Date.now()-last>60000){last=Date.now();if(tokenOk())refreshAll()}});
-  window.addEventListener('storage',e=>{if(e.key&&e.key.indexOf('ts_')===0)renderPlanner()}); // planner open in another tab: update live
-  window.addEventListener('beforeunload',()=>{if(dirty.size&&tokenOk())flush()});
-}
-boot();
-</script>
-</body>
-</html>
+  S.log[d(0)]={reading:10,journal:false,water:3,jobsearch:false,teeth_am:true,teeth_pm:false,shower:true,walks:1,assets:false}
