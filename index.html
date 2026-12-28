@@ -216,8 +216,8 @@ button.eff:hover{border-color:var(--lav)}
 .trk .name{font-weight:700;flex:0 0 132px;white-space:nowrap}
 #trackBody{container-type:inline-size}
 .trk-l,.trk-r{min-width:0}
-@container (min-width:640px){ /* wide card (laptop): today's entries on the left, history on the right */
-  .trk-wrap{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:8px 24px;align-items:start}
+@container (min-width:680px){ /* wide card (laptop): today's entries on the left, as wide as they need; history takes the rest */
+  .trk-wrap{display:grid;grid-template-columns:fit-content(410px) minmax(0,1fr);gap:8px 24px;align-items:start}
   .trk-r .sub.first{margin-top:0}
 }
 @container (max-width:350px){.trk .name{flex-basis:92px;white-space:normal}} /* narrow card: let the long label wrap instead of the buttons */
