@@ -130,6 +130,21 @@ input:focus,select:focus,textarea:focus{border-color:var(--lav);outline:none}
 #schedBody{position:relative}
 @media (min-width:861px){#schedBody{max-height:max(420px,calc(100vh - 300px));overflow-y:auto;margin-right:-8px;padding-right:8px}} /* computer: keep the first column about one screen tall */
 .skip{float:right;margin-left:6px;background:rgba(255,255,255,.6);font-size:11.5px;padding:1px 8px}
+.blk-acts{float:right;display:flex;gap:4px;margin-left:6px}
+.blk-acts .skip{float:none;margin:0}
+.placed li{display:flex;gap:6px;align-items:flex-start}
+.placed li label{flex:1;min-width:0}
+.placed li.done label span{text-decoration:line-through;opacity:.6}
+.placed .x{padding:0 7px;font-size:11.5px;background:rgba(255,255,255,.6)}
+.addt{margin-top:6px;background:rgba(255,255,255,.6);font-size:12px;padding:1px 9px}
+.bpick{margin-top:6px;background:rgba(255,255,255,.8);border-radius:12px;padding:8px;display:grid;gap:6px}
+.bopts{display:grid;gap:4px;max-height:240px;overflow-y:auto}
+.bopts .opt{display:flex;gap:6px;align-items:center;flex-wrap:wrap;text-align:left;width:100%;background:#FFFDFE;border:1px solid var(--rule);border-radius:10px;padding:5px 9px;font-size:13.5px}
+.bopts .opt:hover{border-color:var(--lav)}
+.bopts .opt .t-title{flex:1 1 140px;min-width:0}
+.blockForm{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px}
+.blockForm label{font-size:12.5px;font-weight:700;color:var(--muted);display:inline-flex;gap:5px;align-items:center}
+.blockForm input[type=text]{flex:1 1 160px}
 
 /* ---------- tasks ---------- */
 .addrow{display:flex;gap:8px 6px;flex-wrap:wrap;align-items:center;margin-bottom:12px;padding-bottom:12px;border-bottom:1px dotted var(--rule)}
@@ -428,6 +443,8 @@ const DEFAULTS=()=>({
   name:'Jenn',
   daysOff:[],   // dates (YYYY-MM-DD) with no base schedule
   skipped:{},   // date -> base blocks skipped on that one day
+  dayBlocks:{}, // date -> blocks added or changed for that one day: {id,start,end,title,rem,feed,from}; from = the base block it replaces
+  placed:{},    // date -> {block key -> ids of the tasks you put in that block}
   priorities:{}, // date -> ids of the tasks picked as that day's top priorities (an SBQ planner card is 'sbq:' + its card id)
   sbqEffort:{}, // SBQ card id -> 'seated', 'up' or 'out' (the effort tag for a planner card lives here, never in the planner)
   sbqPins:{}    // SBQ card id -> {name, proj, done}: saved with a pick so it shows on every device; done = the day it was ticked here
@@ -762,6 +779,7 @@ function setPicks(ids){
   Object.keys(p).forEach(k=>{if(k<cut)delete p[k]}); // keep two weeks, enough to carry over after a break
   p[S.today]=ids;S.settings.priorities=p;
   const used=new Set();Object.keys(p).forEach(k=>p[k].forEach(id=>{if(isSbq(id))used.add(id.slice(SBQ.length))}));
+  const pl=S.settings.placed||{};Object.keys(pl).forEach(d=>Object.keys(pl[d]).forEach(k=>pl[d][k].forEach(id=>{if(isSbq(id))used.add(id.slice(SBQ.length))}))); // cards placed in a block keep their pin too
   const pins=S.settings.sbqPins||{};Object.keys(pins).forEach(k=>{if(!used.has(k))delete pins[k]}); // forget cards no longer picked on any kept day
   save('Settings');renderMini();renderTasks();renderPlanner();renderStats();
 }
@@ -901,12 +919,52 @@ function dayView(d){
     const s=hm(b.start),e=hm(b.end);let ov=0;timed.forEach(ev=>{const [a,z]=span(ev);ov+=Math.max(0,Math.min(e,z)-Math.max(s,a))});
     items.push({k:'b',s,e,b,dim:e>s&&ov/(e-s)>=.5});
   });
+  dayBlocksOn(key).forEach(b=>items.push({k:'b',s:hm(b.start),e:hm(b.end),b,dim:false}));
   timed.forEach(ev=>{const [a,z]=span(ev);items.push({k:'e',s:a,e:z,ev})});
   items.sort((x,y)=>x.s-y.s||(x.k==='b'?-1:1));
   items.forEach(it=>{it.today=isToday;it.day=key;it.state=nowM<0?'':it.e<=nowM?'past':it.s<=nowM?'now':''});
-  return {all,items,key,weekday,off,skipped:off?0:skip.length};
+  const changed=dayBlocksOn(key).filter(b=>b.from).length;
+  return {all,items,key,weekday,off,skipped:off?0:Math.max(0,skip.length-changed),changed};
 }
 const blockKey=b=>b.start+'|'+b.title;
+/* ---- blocks for one day only, and tasks placed into blocks ----
+   A day block is added from the schedule, or made by editing a base block for that day (the base block is then
+   skipped for the day and the copy remembers it in "from"). Nothing here touches Google Calendar. */
+const bKey=b=>b.id||blockKey(b); // how a block is named in "placed": its id for a day block, start|title for a base block
+const dayBlocksOn=d=>((S.settings.dayBlocks||{})[d]||[]);
+const placedIds=(d,k)=>(((S.settings.placed||{})[d]||{})[k]||[]);
+const hhmm=m=>{m=Math.max(0,Math.min(1439,Math.round(m)));return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+let blockForm=null; // {day,key}: the block being added (key '') or edited
+let blockPick=null; // {day,key}: the block whose "add a task" list is open
+const same=(o,d,k)=>!!o&&o.day===d&&o.key===k;
+function blockFormHtml(day,key,b){
+  let st=b?b.start:'09:00',en=b?b.end:'10:00';
+  if(!b&&day===S.today){const n=new Date(),m=Math.min(1380,Math.ceil((n.getHours()*60+n.getMinutes()+1)/30)*30);st=hhmm(m);en=hhmm(m+60)}
+  return `<form class="blockForm" data-d="${day}" data-k="${esc(key)}" autocomplete="off">
+    <label>From <input type="time" name="start" value="${esc(st)}" required></label><label>to <input type="time" name="end" value="${esc(en)}" required></label>
+    <input type="text" name="title" aria-label="What this block is for" placeholder="What is this block for?" value="${esc(b?b.title:'')}">
+    <button class="btn primary sm">Save</button><button type="button" class="icon-btn" data-act="blockCancel">Cancel</button>
+    <span class="meta">This day only. Your base schedule and calendar stay as they are.</span></form>`;
+}
+// what can go into a block: open tasks, most important first, then SBQ planner tasks
+function blockOptions(day,key){
+  const have=placedIds(day,key),rank={do:0,schedule:1,backlog:2,delegate:3,drop:4};
+  const mine=S.tasks.filter(t=>!t.done).sort((a,b)=>(rank[a.quadrant]-rank[b.quadrant])||taskSort(a,b)).map(t=>({id:t.id,title:t.title,category:t.category,effort:t.effort}));
+  const sbq=(plannerTasks()||[]).map(t=>({id:SBQ+t.id,title:t.name,category:'SBQ planner',sbq:true}));
+  return mine.concat(sbq).filter(t=>!have.includes(t.id)&&(!lowNow()||effOf(t)==='seated'));
+}
+function blockPickHtml(day,key){
+  const opts=blockOptions(day,key),low=lowDay(S.today);
+  return `<div class="bpick"><div class="pills"><span class="meta">${lowNow()?'Low-energy day: seated tasks only.':'Tap a task to put it in this block.'}</span>${low?`<button type="button" class="btn sm" data-act="lowAll">${lowAll?'Seated only':'Show everything'}</button>`:''}<button type="button" class="btn sm" data-act="blockPickDone" style="margin-left:auto">Done</button></div>
+    <div class="bopts">${opts.map(t=>{const c=catOf(t.sbq?'SBQ':t.category);return `<button type="button" class="opt" data-act="place" data-d="${day}" data-k="${esc(key)}" data-id="${esc(t.id)}"><span class="t-title">${esc(t.title)}</span><span class="tag t-${c.color}">${esc(t.category)}</span>${effTag(t)}</button>`}).join('')||'<div class="meta">'+(lowNow()?'No open tasks are tagged seated.':'No open tasks left to add.')+'</div>'}</div></div>`;
+}
+// make sure a planner card's name is saved with this dashboard before it is used anywhere
+function sbqPin(cid,fresh){
+  const pins=S.settings.sbqPins=S.settings.sbqPins||{};
+  if(pins[cid]&&!fresh)return true;
+  const c=(plannerTasks()||[]).find(t=>t.id===cid);if(!c)return !!pins[cid];
+  pins[cid]={name:c.name,proj:c.proj,done:''};return true;
+}
 const isOff=k=>(S.settings.daysOff||[]).includes(k);
 function itemHtml(it,i){
   const time=`<div class="time">${fmtMin(it.s)}<br>${fmtMin(it.e%1440)}</div>`,tag=it.state==='now'?'<span class="nowtag">now</span>':'';
@@ -916,18 +974,28 @@ function itemHtml(it,i){
       <div class="meta">${esc(c?c.name:'Calendar')}${e.where?' · '+esc(e.where):''}</div></div></li>`;
   }
   const b=it.b,tints=['t-lav','t-mint','t-blue','t-yellow','t-pink'],rem=String(b.rem||'').split(',').map(s=>s.trim()).filter(Boolean);
-  const feed=it.dim||!it.today?[]:feedTasks(b); // task suggestions only make sense for today
-  return `<li class="blk ${it.dim?'dim':tints[i%tints.length]} ${it.state}">${time}<div><button type="button" class="icon-btn skip" data-act="skipBlock" data-d="${it.day}" data-k="${esc(blockKey(b))}" aria-label="Skip ${esc(b.title)} on this day only">Skip</button><div class="ttl">${esc(b.title)}${tag}</div>
+  const key=bKey(b),day=it.day,mini=!!it.mini,ctl=!mini;
+  if(ctl&&same(blockForm,day,key))return `<li class="blk ${tints[i%tints.length]} ${it.state}">${time}<div>${blockFormHtml(day,key,b)}</div></li>`;
+  const mine=placedIds(day,key).map(pickItem).filter(Boolean);
+  const feed=mine.length||it.dim||!it.today?[]:feedTasks(b); // suggestions only for today, and only until you place tasks yourself
+  const acts=ctl?`<span class="blk-acts">${b.id
+      ?`<button type="button" class="icon-btn skip" data-act="blockDel" data-d="${day}" data-k="${esc(key)}" aria-label="Remove ${esc(b.title)} from this day">Remove</button>`
+      :`<button type="button" class="icon-btn skip" data-act="skipBlock" data-d="${day}" data-k="${esc(blockKey(b))}" aria-label="Skip ${esc(b.title)} on this day only">Skip</button>`}
+    <button type="button" class="icon-btn skip" data-act="blockEdit" data-d="${day}" data-k="${esc(key)}" aria-label="Change ${esc(b.title)} for this day only">Edit</button></span>`:'';
+  return `<li class="blk ${it.dim?'dim':tints[i%tints.length]} ${it.state}">${time}<div>${acts}<div class="ttl">${esc(b.title)}${tag}</div>
     ${it.dim?'<div class="meta">A meeting covers most of this block.</div>':''}
     ${rem.length&&!it.dim?`<div class="rem">${rem.map(r=>`<span>${esc(r)}</span>`).join('')}</div>`:''}
-    ${feed.length?`<ul class="feed">${feed.map(t=>`<li><label><input type="checkbox" data-chg="toggleTask" data-id="${t.id}"><span>${esc(t.title)} <span class="meta">${esc(t.category)}</span></span></label></li>`).join('')}</ul>`:''}</div></li>`;
+    ${mine.length?`<ul class="feed placed">${mine.map(t=>`<li class="${t.done?'done':''}"><label><input type="checkbox" data-chg="${t.sbq?'toggleSbq':'toggleTask'}" data-id="${esc(t.id)}" ${t.done?'checked':''} ${t.closed?'disabled':''}><span>${esc(t.title)} <span class="meta">${esc(t.sbq?'SBQ planner':t.category)}</span></span></label>${ctl?`<button type="button" class="icon-btn x" data-act="unplace" data-d="${day}" data-k="${esc(key)}" data-id="${esc(t.id)}" title="Take out of this block (the task stays on your list)" aria-label="Take ${esc(t.title)} out of this block">✕</button>`:''}</li>`).join('')}</ul>`:''}
+    ${feed.length?`<ul class="feed">${feed.map(t=>`<li><label><input type="checkbox" data-chg="toggleTask" data-id="${t.id}"><span>${esc(t.title)} <span class="meta">${esc(t.category)}</span></span></label></li>`).join('')}</ul>`:''}
+    ${ctl?(same(blockPick,day,key)?blockPickHtml(day,key):`<button type="button" class="icon-btn addt" data-act="blockPick" data-d="${day}" data-k="${esc(key)}">+ Add task</button>`):''}</div></li>`;
 }
 function dayHtml(d,blended,quiet){
   const v=dayView(d);let items=v.items;if(!blended)items=items.filter(i=>i.k==='e');
   let h='';
-  if(v.weekday)h+=v.off
-    ?`<div class="dayctl"><span class="chip t-mint">Day off</span><span class="meta">Base schedule hidden. Calendar events still show.</span><button type="button" class="icon-btn" data-act="dayOff" data-v="${v.key}">Make it a workday again</button></div>`
-    :`<div class="dayctl"><button type="button" class="icon-btn" data-act="dayOff" data-v="${v.key}">Take this day off</button>${v.skipped?`<span class="meta">${v.skipped} block${v.skipped===1?'':'s'} skipped</span><button type="button" class="icon-btn" data-act="restoreBlocks" data-v="${v.key}">Restore</button>`:''}</div>`;
+  const wk=!v.weekday?'':v.off
+    ?`<span class="chip t-mint">Day off</span><span class="meta">Base schedule hidden. Calendar events still show.</span><button type="button" class="icon-btn" data-act="dayOff" data-v="${v.key}">Make it a workday again</button>`
+    :`<button type="button" class="icon-btn" data-act="dayOff" data-v="${v.key}">Take this day off</button>${v.skipped||v.changed?`<span class="meta">${[v.skipped?v.skipped+' skipped':'',v.changed?v.changed+' changed':''].filter(Boolean).join(', ')}</span><button type="button" class="icon-btn" data-act="restoreBlocks" data-v="${v.key}">Restore base schedule</button>`:''}`;
+  if(blended)h+=`<div class="dayctl"><button type="button" class="btn sm" data-act="blockAdd" data-d="${v.key}">+ Add block</button>${wk}</div>`+(same(blockForm,v.key,'')?blockFormHtml(v.key,'',null):'');
   h+=v.all.length?`<div class="allday">${v.all.map(e=>`<span class="chip"><span class="dot c-${calColor(e.calId)}"></span> ${esc(e.title)}</span>`).join('')}</div>`:'';
   let bi=0;
   h+=items.length?`<ul class="tl">${items.map(it=>itemHtml(it,it.k==='b'?bi++:0)).join('')}</ul>`:(v.all.length?'':blended&&!quiet?empty('Nothing on the calendar. A wide open day.',true):'<div class="meta">Nothing scheduled.</div>');
@@ -952,7 +1020,7 @@ function renderMini(){
   const v=dayView(pd(S.today)),now=v.items.filter(i=>i.state==='now'),nowM=new Date().getHours()*60+new Date().getMinutes();
   const next=v.items.find(i=>i.s>nowM),name=i=>i.k==='e'?i.ev.title:i.b.title;
   let h=`<div class="card-h"><h2>Right now</h2></div>`;
-  h+=now.length?`<ul class="tl">${now.map((it,i)=>itemHtml(it,i)).join('')}</ul>`:`<div class="meta">Nothing scheduled this minute.</div>`;
+  h+=now.length?`<ul class="tl">${now.map((it,i)=>itemHtml(Object.assign(it,{mini:true}),i)).join('')}</ul>`:`<div class="meta">Nothing scheduled this minute.</div>`;
   h+=`<div class="sub">Next up</div>`+(next?`<div><b>${fmtMin(next.s)}</b> ${esc(name(next))}</div>`:`<div class="meta">Nothing else today.</div>`);
   h+=prioHtml('mini');
   $('mini').innerHTML=h;
@@ -1160,6 +1228,7 @@ const afterTasks=()=>{save('Tasks');renderTop();renderSchedule();renderMini();re
 function afterDay(){ // drop entries for days already gone, then save and redraw
   const cut=ymd(addDays(pd(S.today),-1)),st=S.settings;
   st.daysOff=(st.daysOff||[]).filter(x=>x>=cut);Object.keys(st.skipped||{}).forEach(k=>{if(k<cut)delete st.skipped[k]});
+  ['dayBlocks','placed'].forEach(n=>Object.keys(st[n]||{}).forEach(k=>{if(k<cut)delete st[n][k]}));
   save('Settings');renderSchedule();renderMini();renderStats();
 }
 const afterLog=()=>{save('Log');renderStats();renderTrackers()};
@@ -1196,13 +1265,30 @@ const ACT={
   nextFocus(){sugOffset++;renderTop()},
   dayOff(el){const a=S.settings.daysOff=S.settings.daysOff||[],v=el.dataset.v,i=a.indexOf(v);i<0?a.push(v):a.splice(i,1);afterDay()},
   skipBlock(el){const m=S.settings.skipped=S.settings.skipped||{},d=el.dataset.d;(m[d]=m[d]||[]).push(el.dataset.k);afterDay()},
-  restoreBlocks(el){delete (S.settings.skipped||{})[el.dataset.v];afterDay()},
+  restoreBlocks(el){ // back to the base schedule: un-skip, and drop the day's changed copies (tasks placed in them go back to the base block)
+    const d=el.dataset.v,st=S.settings,pl=(st.placed||{})[d]||{};delete (st.skipped||{})[d];
+    if((st.dayBlocks||{})[d]){st.dayBlocks[d].filter(b=>b.from).forEach(b=>{if(pl[b.id]){pl[b.from]=(pl[b.from]||[]).concat(pl[b.id]);delete pl[b.id]}});
+      st.dayBlocks[d]=st.dayBlocks[d].filter(b=>!b.from);if(!st.dayBlocks[d].length)delete st.dayBlocks[d]}
+    blockForm=blockPick=null;afterDay()},
+  blockAdd(el){blockForm={day:el.dataset.d,key:''};blockPick=null;renderSchedule();const f=document.querySelector('#schedBody .blockForm input[name=title]');if(f)f.focus()},
+  blockEdit(el){blockForm={day:el.dataset.d,key:el.dataset.k};blockPick=null;renderSchedule()},
+  blockCancel(){blockForm=null;renderSchedule()},
+  blockDel(el){const d=el.dataset.d,k=el.dataset.k,st=S.settings;if(!(st.dayBlocks||{})[d])return;
+    st.dayBlocks[d]=st.dayBlocks[d].filter(b=>b.id!==k);if(!st.dayBlocks[d].length)delete st.dayBlocks[d];
+    if((st.placed||{})[d])delete st.placed[d][k];blockForm=blockPick=null;afterDay()},
+  blockPick(el){blockPick={day:el.dataset.d,key:el.dataset.k};blockForm=null;renderSchedule()},
+  blockPickDone(){blockPick=null;renderSchedule()},
+  place(el){const d=el.dataset.d,k=el.dataset.k,id=el.dataset.id,st=S.settings;
+    if(isSbq(id)?!sbqPin(id.slice(SBQ.length)):!task(id))return;
+    const m=(st.placed=st.placed||{})[d]=st.placed[d]||{};(m[k]=m[k]||[]).includes(id)||m[k].push(id);afterDay()},
+  unplace(el){const m=(S.settings.placed||{})[el.dataset.d];if(!m||!m[el.dataset.k])return;
+    m[el.dataset.k]=m[el.dataset.k].filter(x=>x!==el.dataset.id);if(!m[el.dataset.k].length)delete m[el.dataset.k];afterDay()},
   range(el){S.ui.range=el.dataset.v;schedJump=true;saveUi();renderSchedule()},
   cal(el){const i=S.ui.hiddenCals.indexOf(el.dataset.v);i<0?S.ui.hiddenCals.push(el.dataset.v):S.ui.hiddenCals.splice(i,1);saveUi();renderSchedule();renderMini();renderStats()},
   newcat(el){S.ui.newCat=el.dataset.v;saveUi();document.querySelectorAll('#newCats .pill').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===S.ui.newCat)));newHint();$('newTitle').focus()},
   fcat(el){S.ui.cat=el.dataset.v;saveUi();renderTasks();newHint()},
   clearFilters(){S.ui.cat='all';S.ui.status='open';S.ui.due='any';S.ui.effort='all';lowAll=true;saveUi();renderTasks();renderMini();renderPlanner();newHint()},
-  lowAll(){lowAll=!lowAll;renderTasks();renderMini();renderPlanner()},
+  lowAll(){lowAll=!lowAll;renderTasks();renderMini();renderPlanner();renderSchedule()},
   enAm(el){setEnergy('energy_am',el.dataset.v)},
   enPm(el){setEnergy('energy_pm',el.dataset.v)},
   fstatus(el){S.ui.status=el.dataset.v;saveUi();renderTasks()},
@@ -1250,7 +1336,7 @@ function afterSettings(redraw){
 }
 const CHG={
   toggleTask(el){const t=task(el.dataset.id);if(!t)return;t.done=el.checked;t.completed=t.done?S.today:'';afterTasks()},
-  toggleSbq(el){const p=(S.settings.sbqPins||{})[String(el.dataset.id).slice(SBQ.length)];if(!p)return;p.done=el.checked?S.today:'';save('Settings');renderMini();renderTasks();renderPlanner();renderStats()},
+  toggleSbq(el){const p=(S.settings.sbqPins||{})[String(el.dataset.id).slice(SBQ.length)];if(!p)return;p.done=el.checked?S.today:'';save('Settings');renderSchedule();renderMini();renderTasks();renderPlanner();renderStats()},
   editTask(el){const t=task(el.dataset.id);if(!t)return;const v=el.value.trim();if(el.dataset.f==='title'&&!v){el.value=t.title;return}const f=el.dataset.f;changeTask(t.id,t=>{t[f]=v})},
   calOn(el){S.settings.calendars[el.dataset.id]=el.checked;save('Settings');refreshAll('cal')},
   name(el){S.settings.name=el.value.trim();save('Settings');renderHello()},
@@ -1265,8 +1351,24 @@ const CHG={
 };
 document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(el&&ACT[el.dataset.act]&&!el.disabled)ACT[el.dataset.act](el,e)});
 document.addEventListener('change',e=>{const el=e.target.closest('[data-chg]');if(el&&CHG[el.dataset.chg])CHG[el.dataset.chg](el,e)});
+function saveBlock(f){
+  const d=f.dataset.d,k=f.dataset.k,st=S.settings,v=n=>f.querySelector('[name='+n+']').value;
+  const start=v('start')||'09:00';let end=v('end')||'';if(hm(end)<=hm(start))end=hhmm(hm(start)+60); // an end at or before the start becomes one hour
+  const title=v('title').trim()||'Focus block',list=(st.dayBlocks=st.dayBlocks||{})[d]=st.dayBlocks[d]||[];
+  const cur=list.find(b=>b.id===k);
+  if(cur)Object.assign(cur,{start,end,title});
+  else if(!k)list.push({id:'d'+uid(),start,end,title,rem:'',feed:''});
+  else{ // a base block changed for this day only: skip the original, keep a copy that remembers where it came from
+    const base=S.settings.blocks.find(b=>blockKey(b)===k);if(!base){blockForm=null;return renderSchedule()}
+    const nb={id:'d'+uid(),start,end,title,rem:base.rem||'',feed:base.feed||'',from:k};list.push(nb);
+    const sk=(st.skipped=st.skipped||{})[d]=st.skipped[d]||[];sk.includes(k)||sk.push(k);
+    const pl=(st.placed||{})[d];if(pl&&pl[k]){pl[nb.id]=pl[k];delete pl[k]}
+  }
+  blockForm=null;afterDay();
+}
 document.addEventListener('submit',e=>{
   e.preventDefault();const id=e.target.id;
+  if(e.target.classList.contains('blockForm'))return saveBlock(e.target);
   if(id==='taskForm'){const v=$('newTitle').value.trim();if(!v)return;
     const nt={id:uid(),title:v,category:newCat(),due:$('newDue').value,quadrant:'backlog',done:false,created:S.today,completed:''};
     S.tasks.push(nt);
