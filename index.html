@@ -215,6 +215,11 @@ button.eff:hover{border-color:var(--lav)}
 .trk .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .trk .name{font-weight:700;flex:0 0 132px;white-space:nowrap}
 #trackBody{container-type:inline-size}
+.trk-l,.trk-r{min-width:0}
+@container (min-width:640px){ /* wide card (laptop): today's entries on the left, history on the right */
+  .trk-wrap{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:8px 24px;align-items:start}
+  .trk-r .sub.first{margin-top:0}
+}
 @container (max-width:350px){.trk .name{flex-basis:92px;white-space:normal}} /* narrow card: let the long label wrap instead of the buttons */
 .trk .val{font:600 17px var(--display);min-width:54px;white-space:nowrap}
 .tog{border:1.5px solid var(--rule);background:#FFFDFE;border-radius:999px;padding:4px 12px;font-weight:700;color:var(--muted)}
@@ -1084,7 +1089,7 @@ function renderTasks(){
 function renderTrackers(){
   const d=S.trackDate,l=S.log[d]||{},g=goals(),isT=d===S.today,water=l.water||0,walks=l.walks||0,gw=waterGoal(d),low=lowDay(d);
   const tog=(k,label)=>`<button type="button" class="tog" data-act="tog" data-k="${k}" aria-pressed="${l[k]?'true':'false'}">${l[k]?'✓ ':''}${label}</button>`;
-  let h=`<div class="pills" style="margin-bottom:8px"><span class="p-l">Logging for</span><b>${isT?'Today':fmtDay(pd(d))}</b>${isT?'':`<button class="btn sm" data-act="trackDay" data-v="${S.today}">Back to today</button>`}</div>
+  const left=`<div class="pills" style="margin-bottom:8px"><span class="p-l">Logging for</span><b>${isT?'Today':fmtDay(pd(d))}</b>${isT?'':`<button class="btn sm" data-act="trackDay" data-v="${S.today}">Back to today</button>`}</div>
   <div class="trk">
     <div class="line"><span class="name">Reading</span><span class="val">${l.reading==null?'':l.reading}<span class="meta"> ${l.reading==null?'no entry':'of '+g.reading+' min'}</span></span>
       <button class="step" data-act="read" data-v="-5" aria-label="Reading minus 5 minutes">−</button><button class="btn sm" data-act="read" data-v="5" aria-label="Add 5 minutes of reading">+5</button><button class="btn sm" data-act="read" data-v="15" aria-label="Add 15 minutes of reading">+15</button></div>
@@ -1100,21 +1105,23 @@ function renderTrackers(){
     <div class="line"><span class="name">Shower</span>${tog('shower','Done')}</div>
     <div class="line"><span class="name">SBQ asset library</span>${tog('assets','Done')}</div>
   </div>`;
-  // history
+  // history (sits beside the day's entries when the card is wide enough)
+  let h='';
   const wk=S.ui.trackRange==='week',days=[];
   if(wk)for(let i=0;i<7;i++)days.push(ymd(addDays(weekStart(),i)));else for(let i=27;i>=0;i--)days.push(ymd(addDays(pd(S.today),-i)));
   const cols=`grid-template-columns:${wk?'84px':'74px'} repeat(${days.length},minmax(0,1fr))`,lv=['not done','partly','done'];
-  h+=`<div class="sub">History</div><div class="pills">${pill('trange','week','This week',wk)}${pill('trange','4w','Last 4 weeks',!wk)}<span class="meta">tap a day to see or fix its entries</span></div>
+  h+=`<div class="sub first">History</div><div class="pills">${pill('trange','week','This week',wk)}${pill('trange','4w','Last 4 weeks',!wk)}<span class="meta">tap a day to see or fix its entries</span></div>
   <div class="hgrid" style="${cols}"><span></span>${days.map(x=>{const dt=pd(x);return `<button class="hd ${x===d?'sel':''}" data-act="trackDay" data-v="${x}" ${x>S.today?'disabled':''} aria-label="${fmtDay(dt)}">${wk?dt.toLocaleDateString([],{weekday:'short'}):(dt.getDay()===1?dt.getDate():'')}</button>`}).join('')}
   ${TR.map(tr=>`<span class="hl">${tr.name}</span>`+days.map(x=>{const v=x>S.today?null:level(tr.k,x),fut=x>S.today;
     return `<button class="cell ${v==null?'na':v===0?'':'l'+v+' c-'+tr.color}" data-act="trackDay" data-v="${x}" ${fut?'disabled':''} title="${esc(fmtDay(pd(x))+': '+tr.name+' '+(fut?'':v==null?'no entry':lv[v]))}"></button>`}).join('')).join('')}</div>
   <div class="meta" style="margin-top:4px">Filled = done, faded = partly, outline = not done, dotted = no entry.</div>`;
   const mins=days.map(x=>(S.log[x]||{}).reading),mx=Math.max(g.reading*1.5,...mins.map(m=>m||0));
   const bc=`grid-template-columns:repeat(${days.length},minmax(0,1fr))`;
-  h+=`<div class="sub">Reading minutes <span style="text-transform:none;letter-spacing:0">(${mins.reduce((a,b)=>a+(b||0),0)} total, goal ${g.reading} a day)</span></div>
+  if(!mins.some(m=>m>0))h+=`<div class="sub">Reading minutes <span style="text-transform:none;letter-spacing:0">(none logged ${wk?'this week':'in these 4 weeks'} yet, goal ${g.reading} a day)</span></div>`;
+  else h+=`<div class="sub">Reading minutes <span style="text-transform:none;letter-spacing:0">(${mins.reduce((a,b)=>a+(b||0),0)} total, goal ${g.reading} a day)</span></div>
   <div class="bars" style="${bc}">${days.map((x,i)=>`<button class="${mins[i]?'':'zero'}" style="height:${mins[i]?Math.max(6,Math.round(100*mins[i]/mx)):0}%" data-act="trackDay" data-v="${x}" ${x>S.today?'disabled':''} title="${esc(fmtDay(pd(x))+': '+(mins[i]==null?'no entry':mins[i]+' min'))}"></button>`).join('')}</div>
   ${wk?`<div class="barlab" style="${bc}">${mins.map(m=>`<span>${m==null?'':m}</span>`).join('')}</div>`:''}`;
-  $('trackBody').innerHTML=h;
+  $('trackBody').innerHTML=`<div class="trk-wrap"><div class="trk-l">${left}</div><div class="trk-r">${h}</div></div>`;
 }
 
 /* ===================== SBQ planner (read only) =====================
