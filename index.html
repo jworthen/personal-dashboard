@@ -142,6 +142,14 @@ input:focus,select:focus,textarea:focus{border-color:var(--lav);outline:none}
 .bopts .opt{display:flex;gap:6px;align-items:center;flex-wrap:wrap;text-align:left;width:100%;background:#FFFDFE;border:1px solid var(--rule);border-radius:10px;padding:5px 9px;font-size:13.5px}
 .bopts .opt:hover{border-color:var(--lav)}
 .bopts .opt .t-title{flex:1 1 140px;min-width:0}
+.runlist{list-style:none;margin:2px 0 6px 30px;padding:0;display:grid;gap:4px}
+.runlist li{display:flex;gap:6px;align-items:flex-start;font-size:13.5px}
+.runlist label{flex:1;min-width:0;display:flex;gap:7px;align-items:flex-start;cursor:pointer}
+.runlist li.done label span{text-decoration:line-through;opacity:.6}
+.runlist .x{padding:0 7px;font-size:11.5px}
+.runplan{border:1px dashed var(--rule);border-radius:14px;padding:10px 12px;margin-top:8px;background:#FFFDFE;display:grid;gap:6px}
+.runplan .runlist{margin-left:0;max-height:260px;overflow-y:auto}
+.placed li.runin{display:block}.placed li.runin .runlist{margin:0 0 0 14px}
 .blockForm{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px}
 .blockForm label{font-size:12.5px;font-weight:700;color:var(--muted);display:inline-flex;gap:5px;align-items:center}
 .blockForm input[type=text]{flex:1 1 160px}
@@ -450,6 +458,7 @@ const DEFAULTS=()=>({
   skipped:{},   // date -> base blocks skipped on that one day
   dayBlocks:{}, // date -> blocks added or changed for that one day: {id,start,end,title,rem,feed,from}; from = the base block it replaces
   placed:{},    // date -> {block key -> ids of the tasks you put in that block}
+  runs:{},      // date -> {out:[task ids], up:[task ids]}: tasks grouped into one trip; 'run:out' / 'run:up' is the run as a single pick
   priorities:{}, // date -> ids of the tasks picked as that day's top priorities (an SBQ planner card is 'sbq:' + its card id)
   sbqEffort:{}, // SBQ card id -> 'seated', 'up' or 'out' (the effort tag for a planner card lives here, never in the planner)
   sbqPins:{}    // SBQ card id -> {name, proj, done}: saved with a pick so it shows on every device; done = the day it was ticked here
@@ -776,8 +785,45 @@ function sbqItem(id){
   const live=plannerCard(cid),closed=live?!!live.completed:!!pin.closed;
   return {id,sbq:true,title:String((live&&live.name)||pin.name||'(untitled)'),category:'SBQ',due:'',done:!!pin.done||closed,closed};
 }
-const pickItem=id=>isSbq(id)?sbqItem(id):S.tasks.find(t=>t.id===id);
-const picks=()=>pickIds(S.today).map(pickItem).filter(Boolean);
+/* ---- runs: several tasks done in one trip, counted as one priority ----
+   'out' is an errand run, 'up' is things around the house while you are on your feet. */
+const RUN='run:',isRun=id=>String(id).indexOf(RUN)===0,RUN_T={out:'Errand run',up:"While I'm up"},RUN_PLAN={out:'Plan an errand run',up:"Plan a while-I'm-up batch"};
+const runIds=(d,k)=>(((S.settings.runs||{})[d]||{})[k]||[]);
+function runItem(id,d){
+  const k=String(id).slice(RUN.length),items=runIds(d,k).map(x=>pickItem(x)).filter(Boolean);if(!RUN_T[k]||!items.length)return null;
+  return {id,run:k,title:RUN_T[k],items,category:'',due:'',effort:k,done:items.every(t=>t.done)};
+}
+const pickItem=(id,d)=>isRun(id)?runItem(id,d||S.today):isSbq(id)?sbqItem(id):S.tasks.find(t=>t.id===id);
+const picks=()=>pickIds(S.today).map(id=>pickItem(id)).filter(Boolean);
+let runPlan=null; // {k, sel:[ids]}: the run being planned or edited
+function runCandidates(k){ // open tasks tagged for this kind of run, plus whatever is already in today's run
+  const cur=runIds(S.today,k);
+  const mine=S.tasks.filter(t=>!t.done&&(effOf(t)===k||cur.includes(t.id))).sort(taskSort).map(t=>({id:t.id,title:t.title,category:t.category}));
+  const sbq=(plannerTasks()||[]).map(t=>({id:SBQ+t.id,title:t.name,category:'SBQ planner'})).filter(t=>effOf(t)===k||cur.includes(t.id));
+  return mine.concat(sbq);
+}
+const runListHtml=(t,ctl)=>`<ul class="runlist">${t.items.map(x=>`<li class="${x.done?'done':''}"><label><input type="checkbox" data-chg="${x.sbq?'toggleSbq':'toggleTask'}" data-id="${esc(x.id)}" ${x.done?'checked':''} ${x.closed?'disabled':''}><span>${esc(x.title)} <span class="meta">${esc(x.sbq?'SBQ planner':x.category)}</span></span></label>${ctl?`<button type="button" class="icon-btn x" data-act="runDrop" data-k="${t.run}" data-id="${esc(x.id)}" title="Leave this one for another trip" aria-label="Take ${esc(x.title)} out of the run">✕</button>`:''}</li>`).join('')}</ul>`;
+function runPlanHtml(k){
+  const c=runCandidates(k),sel=runPlan.sel,has=runIds(S.today,k).length>0,n=c.filter(t=>sel.includes(t.id)).length;
+  return `<div class="runplan"><div class="sub" style="margin-top:0">${RUN_T[k]}: untick anything that is not for this trip</div>
+    <ul class="runlist">${c.map(t=>`<li><label><input type="checkbox" data-chg="runSel" data-id="${esc(t.id)}" ${sel.includes(t.id)?'checked':''}><span>${esc(t.title)} <span class="meta">${esc(t.category)}</span></span></label></li>`).join('')||`<li class="meta">No open tasks are tagged ${k} yet.</li>`}</ul>
+    <div class="pills"><button type="button" class="btn sm primary" data-act="runSave" ${n?'':'disabled'}>${has?'Save':'Start'} (${n})</button><button type="button" class="icon-btn" data-act="runCancel">Cancel</button>${has?`<button type="button" class="icon-btn" data-act="runClear" data-k="${k}">Remove this run</button>`:''}</div>
+    <span class="meta">The run counts as one of your three priorities, however many tasks are in it.</span></div>`;
+}
+// Under the priorities: plan a run, or a run that exists but is not one of today's picks.
+function runBitsHtml(){
+  let h='';
+  ['out','up'].forEach(k=>{
+    if(runPlan&&runPlan.k===k){h+=runPlanHtml(k);return}
+    const t=runItem(RUN+k,S.today);
+    if(t){if(isPick(RUN+k))return;const full=openPicks().length>=PRIO_MAX;
+      h+=`<div class="prio-note"><span class="meta"><b>${RUN_T[k]}</b>, ${t.items.filter(x=>x.done).length} of ${t.items.length} done. ${full?'Your top three are full: take one off, or put the run in a time block.':'Not in your priorities.'}</span>${full?'':`<button type="button" class="btn sm" data-act="pick" data-id="${RUN+k}">Add to priorities</button>`}<button type="button" class="icon-btn" data-act="runEdit" data-k="${k}">Edit</button></div>`;return}
+    if(lowNow())return; // a Low day offers seated tasks only
+    const n=runCandidates(k).length;
+    if(n>1)h+=`<div class="prio-note"><button type="button" class="btn sm" data-act="runStart" data-k="${k}">${RUN_PLAN[k]}</button><span class="meta">${n} tasks tagged ${k}</span></div>`;
+  });
+  return h;
+}
 const openPicks=()=>picks().filter(t=>!t.done);
 const isPick=id=>pickIds(S.today).includes(id);
 function setPicks(ids){
@@ -786,6 +832,7 @@ function setPicks(ids){
   p[S.today]=ids;S.settings.priorities=p;
   const used=new Set();Object.keys(p).forEach(k=>p[k].forEach(id=>{if(isSbq(id))used.add(id.slice(SBQ.length))}));
   const pl=S.settings.placed||{};Object.keys(pl).forEach(d=>Object.keys(pl[d]).forEach(k=>pl[d][k].forEach(id=>{if(isSbq(id))used.add(id.slice(SBQ.length))}))); // cards placed in a block keep their pin too
+  const rn=S.settings.runs||{};Object.keys(rn).forEach(d=>Object.keys(rn[d]).forEach(k=>rn[d][k].forEach(id=>{if(isSbq(id))used.add(id.slice(SBQ.length))}))); // and cards in a run
   const pins=S.settings.sbqPins||{};Object.keys(pins).forEach(k=>{if(!used.has(k))delete pins[k]}); // forget cards no longer picked on any kept day
   save('Settings');renderMini();renderTasks();renderPlanner();renderStats();
 }
@@ -793,7 +840,7 @@ function setPicks(ids){
 function carryFrom(){
   const p=S.settings.priorities||{};if(p[S.today])return null;
   const cut=ymd(addDays(pd(S.today),-7)),d=Object.keys(p).filter(k=>k<S.today&&k>=cut).sort().pop();if(!d)return null;
-  const ids=p[d].filter(id=>{const t=pickItem(id);return t&&!t.done}).slice(0,PRIO_MAX);
+  const ids=p[d].filter(id=>{const t=pickItem(id,d);return t&&!t.done}).slice(0,PRIO_MAX);
   return ids.length?{d,ids}:null;
 }
 const dayWord=d=>d===ymd(addDays(pd(S.today),-1))?'yesterday':pd(d).toLocaleDateString([],{weekday:'long'});
@@ -803,6 +850,10 @@ const prioIdeas=n=>{const seen=new Set();let c=topTasks(20).concat(listOf('sched
   return c.filter(t=>!isPick(t.id)&&!seen.has(t.id)&&seen.add(t.id)).slice(0,n)};
 const STAR=on=>`<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" fill="${on?'currentColor':'none'}" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
 function prioRow(t,i){
+  if(t.run)return `<li class="task ${t.done?'done':''}" data-id="${t.id}"><div class="row"><span class="pn" aria-hidden="true">${i+1}</span>
+    <span class="t-title">${esc(t.title)}</span><span class="eff e-${t.run}">${t.run}</span><span class="meta">${t.items.filter(x=>x.done).length} of ${t.items.length}</span>
+    <button type="button" class="icon-btn" data-act="runEdit" data-k="${t.run}">Edit</button>
+    <button type="button" class="icon-btn" data-act="unpick" data-id="${t.id}" title="Take off today's priorities (the run is kept)" aria-label="Take the ${esc(t.title)} off today's priorities">✕</button></div>${runListHtml(t,true)}</li>`;
   const c=catOf(t.category);
   if(t.sbq)return `<li class="task ${t.done?'done':''}" data-id="${esc(t.id)}"><div class="row"><span class="pn" aria-hidden="true">${i+1}</span>
     <input type="checkbox" data-chg="toggleSbq" data-id="${esc(t.id)}" ${t.done?'checked':''} ${t.closed?'disabled':''} aria-label="Mark done for today: ${esc(t.title)}">
@@ -823,7 +874,7 @@ function prioHtml(where){
     h+=`<ol class="tasklist prio">${ps.map(prioRow).join('')}</ol>`;
     if(!open.length)h+=`<div class="prio-note"><span class="meta">All done for today. Nice work ♡</span></div>`;
     else if(room>0)h+=`<div class="prio-note"><span class="meta">Room for ${room} more. Tap the star on a task to add it.</span>${browse}</div>`;
-    return h;
+    return h+runBitsHtml();
   }
   const c=carryFrom(),ideas=prioIdeas(3);
   if(c)h+=`<div class="prio-note"><span class="meta">${c.ids.length} unfinished from ${dayWord(c.d)}.</span><button type="button" class="btn sm primary" data-act="carryPicks">Carry over</button></div>`;
@@ -832,7 +883,7 @@ function prioHtml(where){
   if(ideas.length)h+=`<ul class="tasklist prio-sug">${ideas.map(t=>{const k=catOf(t.category);
     return `<li class="task"><div class="row"><span class="t-title">${esc(t.title)}</span><span class="tag t-${k.color}">${esc(t.category)}</span>${effTag(t)}${dueHtml(t)}<button type="button" class="btn sm" data-act="pick" data-id="${t.id}" aria-label="Pick ${esc(t.title)} for today">Pick</button></div></li>`}).join('')}</ul>`;
   h+=`<div class="prio-note"><span class="meta">${ideas.length?'Or tap':'Tap'} the star on any task${where==='mini'?' in the Tasks tab':' in the full list below'}.</span>${browse}</div>`;
-  return h;
+  return h+runBitsHtml();
 }
 
 const goals=()=>Object.assign({water:8,reading:20,walks:2},S.settings.goals);
@@ -957,7 +1008,8 @@ function blockOptions(day,key){
   const have=placedIds(day,key),rank={do:0,schedule:1,backlog:2,delegate:3,drop:4};
   const mine=S.tasks.filter(t=>!t.done).sort((a,b)=>(rank[a.quadrant]-rank[b.quadrant])||taskSort(a,b)).map(t=>({id:t.id,title:t.title,category:t.category,effort:t.effort}));
   const sbq=(plannerTasks()||[]).map(t=>({id:SBQ+t.id,title:t.name,category:'SBQ planner',sbq:true}));
-  return mine.concat(sbq).filter(t=>!have.includes(t.id)&&(!lowNow()||effOf(t)==='seated'));
+  const runs=['out','up'].filter(k=>runIds(day,k).length).map(k=>({id:RUN+k,title:RUN_T[k]+' ('+runIds(day,k).length+' tasks)',category:k==='out'?'Out':'Up',effort:k})); // a planned run goes in as one item
+  return runs.concat(mine,sbq).filter(t=>!have.includes(t.id)&&(!lowNow()||effOf(t)==='seated'));
 }
 function blockPickHtml(day,key){
   const opts=blockOptions(day,key),low=lowDay(S.today);
@@ -982,7 +1034,7 @@ function itemHtml(it,i){
   const b=it.b,tints=['t-lav','t-mint','t-blue','t-yellow','t-pink'],rem=String(b.rem||'').split(',').map(s=>s.trim()).filter(Boolean);
   const key=bKey(b),day=it.day,mini=!!it.mini,ctl=!mini;
   if(ctl&&same(blockForm,day,key))return `<li class="blk ${tints[i%tints.length]} ${it.state}">${time}<div>${blockFormHtml(day,key,b)}</div></li>`;
-  const mine=placedIds(day,key).map(pickItem).filter(Boolean);
+  const mine=placedIds(day,key).map(id=>pickItem(id,day)).filter(Boolean);
   const feed=mine.length||it.dim||!it.today?[]:feedTasks(b); // suggestions only for today, and only until you place tasks yourself
   const acts=ctl?`<span class="blk-acts">${b.id
       ?`<button type="button" class="icon-btn skip" data-act="blockDel" data-d="${day}" data-k="${esc(key)}" aria-label="Remove ${esc(b.title)} from this day">Remove</button>`
@@ -991,7 +1043,7 @@ function itemHtml(it,i){
   return `<li class="blk ${it.dim?'dim':tints[i%tints.length]} ${it.state}">${time}<div>${acts}<div class="ttl">${esc(b.title)}${tag}</div>
     ${it.dim?'<div class="meta">A meeting covers most of this block.</div>':''}
     ${rem.length&&!it.dim?`<div class="rem">${rem.map(r=>`<span>${esc(r)}</span>`).join('')}</div>`:''}
-    ${mine.length?`<ul class="feed placed">${mine.map(t=>`<li class="${t.done?'done':''}"><label><input type="checkbox" data-chg="${t.sbq?'toggleSbq':'toggleTask'}" data-id="${esc(t.id)}" ${t.done?'checked':''} ${t.closed?'disabled':''}><span>${esc(t.title)} <span class="meta">${esc(t.sbq?'SBQ planner':t.category)}</span></span></label>${ctl?`<button type="button" class="icon-btn x" data-act="unplace" data-d="${day}" data-k="${esc(key)}" data-id="${esc(t.id)}" title="Take out of this block (the task stays on your list)" aria-label="Take ${esc(t.title)} out of this block">✕</button>`:''}</li>`).join('')}</ul>`:''}
+    ${mine.length?`<ul class="feed placed">${mine.map(t=>t.run?`<li class="runhead"><span><b>${esc(t.title)}</b> <span class="meta">${t.items.filter(x=>x.done).length} of ${t.items.length}</span></span>${ctl?`<button type="button" class="icon-btn x" data-act="unplace" data-d="${day}" data-k="${esc(key)}" data-id="${t.id}" title="Take the run out of this block" aria-label="Take the ${esc(t.title)} out of this block">✕</button>`:''}</li><li class="runin">${runListHtml(t,false)}</li>`:`<li class="${t.done?'done':''}"><label><input type="checkbox" data-chg="${t.sbq?'toggleSbq':'toggleTask'}" data-id="${esc(t.id)}" ${t.done?'checked':''} ${t.closed?'disabled':''}><span>${esc(t.title)} <span class="meta">${esc(t.sbq?'SBQ planner':t.category)}</span></span></label>${ctl?`<button type="button" class="icon-btn x" data-act="unplace" data-d="${day}" data-k="${esc(key)}" data-id="${esc(t.id)}" title="Take out of this block (the task stays on your list)" aria-label="Take ${esc(t.title)} out of this block">✕</button>`:''}</li>`).join('')}</ul>`:''}
     ${feed.length?`<ul class="feed">${feed.map(t=>`<li><label><input type="checkbox" data-chg="toggleTask" data-id="${t.id}"><span>${esc(t.title)} <span class="meta">${esc(t.category)}</span></span></label></li>`).join('')}</ul>`:''}
     ${ctl?(same(blockPick,day,key)?blockPickHtml(day,key):`<button type="button" class="icon-btn addt" data-act="blockPick" data-d="${day}" data-k="${esc(key)}">+ Add task</button>`):''}</div></li>`;
 }
@@ -1295,7 +1347,7 @@ const afterTasks=()=>{save('Tasks');renderTop();renderSchedule();renderMini();re
 function afterDay(){ // drop entries for days already gone, then save and redraw
   const cut=ymd(addDays(pd(S.today),-1)),st=S.settings;
   st.daysOff=(st.daysOff||[]).filter(x=>x>=cut);Object.keys(st.skipped||{}).forEach(k=>{if(k<cut)delete st.skipped[k]});
-  ['dayBlocks','placed'].forEach(n=>Object.keys(st[n]||{}).forEach(k=>{if(k<cut)delete st[n][k]}));
+  ['dayBlocks','placed','runs'].forEach(n=>Object.keys(st[n]||{}).forEach(k=>{if(k<cut)delete st[n][k]}));
   save('Settings');renderSchedule();renderMini();renderStats();
 }
 const afterLog=()=>{save('Log');renderStats();renderTrackers()};
@@ -1346,7 +1398,7 @@ const ACT={
   blockPick(el){blockPick={day:el.dataset.d,key:el.dataset.k};blockForm=null;renderSchedule()},
   blockPickDone(){blockPick=null;renderSchedule()},
   place(el){const d=el.dataset.d,k=el.dataset.k,id=el.dataset.id,st=S.settings;
-    if(isSbq(id)?!sbqPin(id.slice(SBQ.length)):!task(id))return;
+    if(isRun(id)?!pickItem(id,d):isSbq(id)?!sbqPin(id.slice(SBQ.length)):!task(id))return;
     const m=(st.placed=st.placed||{})[d]=st.placed[d]||{};(m[k]=m[k]||[]).includes(id)||m[k].push(id);afterDay()},
   unplace(el){const m=(S.settings.placed||{})[el.dataset.d];if(!m||!m[el.dataset.k])return;
     m[el.dataset.k]=m[el.dataset.k].filter(x=>x!==el.dataset.id);if(!m[el.dataset.k].length)delete m[el.dataset.k];afterDay()},
@@ -1376,7 +1428,22 @@ const ACT={
     }
     setPicks(ids)},
   unpick(el){setPicks(pickIds(S.today).filter(x=>x!==el.dataset.id&&pickItem(x)))},
-  carryPicks(){const c=carryFrom();if(c)setPicks(c.ids)},
+  carryPicks(){const c=carryFrom();if(!c)return;
+    c.ids.forEach(id=>{if(!isRun(id))return;const k=id.slice(RUN.length),left=runIds(c.d,k).filter(x=>{const t=pickItem(x);return t&&!t.done}); // a run carries over with what is still left in it
+      if(left.length&&!runIds(S.today,k).length){const r=S.settings.runs=S.settings.runs||{};(r[S.today]=r[S.today]||{})[k]=left}});
+    setPicks(c.ids)},
+  runStart(el){const k=el.dataset.k;runPlan={k,sel:runCandidates(k).map(t=>t.id)};renderMini();renderTasks()},
+  runEdit(el){const k=el.dataset.k;runPlan={k,sel:runIds(S.today,k).slice()};renderMini();renderTasks()},
+  runCancel(){runPlan=null;renderMini();renderTasks()},
+  runSave(){if(!runPlan)return;const k=runPlan.k,ok=runCandidates(k).map(t=>t.id),sel=runPlan.sel.filter(id=>ok.includes(id)&&(!isSbq(id)||sbqPin(id.slice(SBQ.length))));
+    const r=S.settings.runs=S.settings.runs||{},day=r[S.today]=r[S.today]||{};if(sel.length)day[k]=sel;else delete day[k];runPlan=null;
+    const ids=pickIds(S.today).filter(x=>pickItem(x));if(sel.length&&!ids.includes(RUN+k)&&openPicks().length<PRIO_MAX)ids.push(RUN+k); // takes one priority slot when there is room
+    setPicks(ids);renderSchedule()},
+  runClear(el){const k=el.dataset.k,r=(S.settings.runs||{})[S.today];if(r)delete r[k];runPlan=null;
+    const pl=(S.settings.placed||{})[S.today]||{};Object.keys(pl).forEach(b=>{pl[b]=pl[b].filter(x=>x!==RUN+k);if(!pl[b].length)delete pl[b]});
+    setPicks(pickIds(S.today).filter(x=>x!==RUN+k&&pickItem(x)));renderSchedule()},
+  runDrop(el){const k=el.dataset.k,r=(S.settings.runs||{})[S.today];if(!r||!r[k])return;r[k]=r[k].filter(x=>x!==el.dataset.id);if(!r[k].length)delete r[k];
+    setPicks(pickIds(S.today).filter(x=>pickItem(x)));renderSchedule()},
   allTasks(){allOpen=!allOpen;renderTasks()},
   openTask(el){S.openTask=S.openTask===el.dataset.id?null:el.dataset.id;renderTasks()},
   moveTask(el){moveTask(el.dataset.id,el.dataset.v)},
@@ -1403,6 +1470,7 @@ function afterSettings(redraw){
 }
 const CHG={
   toggleTask(el){const t=task(el.dataset.id);if(!t)return;t.done=el.checked;t.completed=t.done?S.today:'';afterTasks()},
+  runSel(el){if(!runPlan)return;const id=el.dataset.id,i=runPlan.sel.indexOf(id);if(el.checked&&i<0)runPlan.sel.push(id);if(!el.checked&&i>=0)runPlan.sel.splice(i,1);renderMini();renderTasks()},
   toggleSbq(el){const p=(S.settings.sbqPins||{})[String(el.dataset.id).slice(SBQ.length)];if(!p)return;p.done=el.checked?S.today:'';save('Settings');renderSchedule();renderMini();renderTasks();renderPlanner();renderStats()},
   editTask(el){const t=task(el.dataset.id);if(!t)return;const v=el.value.trim();if(el.dataset.f==='title'&&!v){el.value=t.title;return}const f=el.dataset.f;changeTask(t.id,t=>{t[f]=v})},
   calOn(el){S.settings.calendars[el.dataset.id]=el.checked;save('Settings');refreshAll('cal')},
