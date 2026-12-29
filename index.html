@@ -680,6 +680,7 @@ function eventsOn(d){
 
 /* ===================== refresh ===================== */
 async function refreshAll(what='all'){
+  if(what!=='data'&&what!=='cal')refreshSbq(); // SBQ planner card: ask Trello what is still open (read only, at most once a minute)
   if(S.mode!=='google'){if(what!=='data')demoCalendar();S.dataAt=Date.now();renderAll();return}
   if(!tokenOk()){showAuthBanner();renderAll();return}
   if(loading)return;loading=true;setSync();
@@ -772,7 +773,7 @@ const SBQ='sbq:',isSbq=id=>String(id).indexOf(SBQ)===0;
 // A picked SBQ planner card, shaped like a task. Ticking it here never touches the planner or Trello.
 function sbqItem(id){
   const cid=String(id).slice(SBQ.length),pin=(S.settings.sbqPins||{})[cid];if(!pin)return null;
-  const live=plannerCard(cid),closed=!!(live&&live.completed);
+  const live=plannerCard(cid),closed=live?!!live.completed:!!pin.closed;
   return {id,sbq:true,title:String((live&&live.name)||pin.name||'(untitled)'),category:'SBQ',due:'',done:!!pin.done||closed,closed};
 }
 const pickItem=id=>isSbq(id)?sbqItem(id):S.tasks.find(t=>t.id===id);
@@ -1129,9 +1130,65 @@ function renderTrackers(){
    last saved on this device. Nothing here writes to the planner or to Trello: picking a card
    for today only saves its id and name in this dashboard's own Settings. */
 const PLANNER_URL='https://jworthen.github.io/TaskScheduler/';
-function plannerCache(){
+function plannerSaved(){ // what the planner last saved in this browser
   let c;try{c=JSON.parse(localStorage.getItem('ts_trello_cache')||'null')}catch(e){c=null}
   return c&&Array.isArray(c.tasks)?c:null;
+}
+/* ---- live check with Trello (read only) ----
+   The planner's saved copy only changes when the planner itself is opened, so a card finished in Trello would
+   linger here. With the key and token the planner saved in this browser, the dashboard asks Trello which cards
+   are still open. It only ever sends GET requests: nothing in Trello or in the planner's saved copy is changed. */
+let sbqLive=null,sbqBusy=false,sbqErr=''; // sbqLive: {at, me, boards:{id:true}, cards:{id:{name,due,done,board}}}
+const trelloAuth=()=>{try{const k=localStorage.getItem('trello_key'),t=localStorage.getItem('trello_token');return k&&t?{k,t}:null}catch(e){return null}};
+async function trelloGet(path,params){
+  const a=trelloAuth();if(!a)throw new Error('not connected');
+  const r=await fetch('https://api.trello.com/1'+path+'?'+new URLSearchParams(Object.assign({key:a.k,token:a.t},params||{})),{method:'GET'});
+  if(!r.ok){const e=new Error('Trello '+r.status);e.status=r.status;throw e}
+  return r.json();
+}
+// The saved copy, brought up to date with the last live check.
+function plannerCache(){
+  const c=plannerSaved(),L=sbqLive;if(!c||!L)return c;
+  const seen=new Set(),tasks=[];
+  c.tasks.forEach(t=>{
+    if(!t)return;seen.add(t.id);
+    if(!L.boards[t.projectId])return tasks.push(t); // this board could not be checked: leave the card as saved
+    const l=L.cards[t.id];
+    tasks.push(l?Object.assign({},t,{name:l.name,dueDate:l.due,completed:l.done}):Object.assign({},t,{completed:true})); // no longer among the open cards: finished, archived or moved
+  });
+  Object.keys(L.cards).forEach(id=>{const l=L.cards[id];if(!seen.has(id)&&!l.done)tasks.push({id,name:l.name,projectId:l.board,dueDate:l.due,completed:false,status:'todo'})}); // added in Trello since the planner was last open
+  return {projects:c.projects,tasks};
+}
+async function refreshSbq(force){
+  const c=plannerSaved();if(!c||!trelloAuth()||sbqBusy)return;
+  if(!force&&sbqLive&&Date.now()-sbqLive.at<60000)return;
+  sbqBusy=true;
+  try{
+    const boards=[...new Set((c.projects||[]).map(p=>p&&p.id).filter(Boolean))];
+    const me=(sbqLive&&sbqLive.me)||(await trelloGet('/members/me',{fields:'id'})).id;
+    const L={at:Date.now(),me,boards:{},cards:{}};let fails=0;
+    for(const b of boards){
+      try{
+        const [lists,cards]=await Promise.all([trelloGet('/boards/'+b+'/lists',{filter:'open',fields:'id'}),trelloGet('/boards/'+b+'/cards',{filter:'open',fields:'id,name,due,dueComplete,idList,idMembers'})]);
+        const openLists=new Set(lists.map(l=>l.id));
+        cards.forEach(k=>{const m=k.idMembers||[];if(!openLists.has(k.idList)||(m.length&&!m.includes(me)))return; // same cards the planner shows: mine or unassigned, in a list that is not archived
+          L.cards[k.id]={name:k.name,due:k.due||null,done:!!k.dueComplete,board:b}});
+        L.boards[b]=true;
+      }catch(e){if(e.status===401)throw e;fails++} // a board that fails keeps its cards as the planner saved them
+    }
+    sbqLive=L;sbqErr=fails&&fails===boards.length?'Could not reach Trello just now.':'';
+    // Picked or placed cards that are now finished get ticked here too, and that is saved so other devices see it.
+    const pins=S.settings.sbqPins||{},merged=plannerCache();let changed=false;
+    for(const cid of Object.keys(pins)){
+      const t=merged.tasks.find(x=>x.id===cid);let fin=t?!!t.completed:null;
+      if(pins[cid].closed&&fin===false){delete pins[cid].closed;pins[cid].done='';changed=true;continue} // reopened in Trello
+      if(pins[cid].done)continue;
+      if(fin===null){try{const k=await trelloGet('/cards/'+cid,{fields:'closed,dueComplete'});fin=!!(k.closed||k.dueComplete)}catch(e){fin=e.status===404?true:null}} // not in the saved copy any more: ask about this one card
+      if(fin){pins[cid].done=S.today;pins[cid].closed=true;changed=true} // closed: finished in Trello, not just ticked here
+    }
+    if(changed)save('Settings');
+  }catch(e){sbqErr=e.status===401?'Trello needs reconnecting. Open the planner to sign in again.':'Could not reach Trello just now.'}
+  finally{sbqBusy=false;renderPlanner();renderMini();renderTasks();renderSchedule();renderStats()}
 }
 const plannerCard=id=>{const c=plannerCache();return c?c.tasks.find(t=>t&&t.id===id)||null:null};
 function plannerTasks(){
@@ -1153,6 +1210,9 @@ function plannerTasks(){
   });
   return out.sort((a,b)=>a.g-b.g||a.sort-b.sort);
 }
+const plannerNote=()=>!trelloAuth()?'Shows what the planner last loaded on this device. Open the planner once in this browser and this card will check Trello by itself.'
+  :sbqErr?sbqErr+' Showing what the planner last loaded.'
+  :sbqLive?'Checked with Trello at '+fmtClock(sbqLive.at)+'.':'Checking with Trello…';
 function renderPlanner(){
   let left=0;const list=plannerTasks(),open=`<a class="btn sm" href="${PLANNER_URL}" target="_blank" rel="noopener">Open planner</a>`,N=5;
   let h;
@@ -1169,7 +1229,7 @@ function renderPlanner(){
     h=effPills()+h;
   }
   const more=left>0?`<span class="meta">${left} more in the planner</span>`:'';
-  $('plannerBody').innerHTML=h+`<div class="pills" style="margin-top:8px">${open}${more}</div><div class="meta" style="margin-top:6px">Shows what the planner last loaded on this device.</div>`;
+  $('plannerBody').innerHTML=h+`<div class="pills" style="margin-top:8px">${open}${more}</div><div class="meta" style="margin-top:6px">${esc(plannerNote())}</div>`;
 }
 
 /* ===================== render: notes ===================== */
@@ -1260,7 +1320,7 @@ function placeTask(id,q,refId,after){
 }
 const ACT={
   signin:signIn, settings:openSettings, disconnect,
-  plannerRefresh(){renderPlanner()},
+  plannerRefresh(){renderPlanner();refreshSbq(true)},
   closeSettings(){$('settings').hidden=true},
   saveCid(){LS.set('clientId',$('cidIn').value.trim());renderSettings();banner('')},
   refresh(el){refreshAll(el.dataset.what)},
@@ -1497,6 +1557,7 @@ function boot(){
   setInterval(()=>{if(!document.hidden)refreshAll()},5*60000); // every 5 minutes
   let last=Date.now();
   document.addEventListener('visibilitychange',()=>{if(document.hidden)return;autoRenew();if(Date.now()-last>60000){last=Date.now();if(tokenOk())refreshAll()}});
+  refreshSbq(); // SBQ planner card: check with Trello as the page opens
   window.addEventListener('storage',e=>{if(e.key&&e.key.indexOf('ts_')===0){renderPlanner();renderMini();renderTasks()}}); // planner open in another tab: update live
   window.addEventListener('beforeunload',()=>{if(dirty.size&&tokenOk())flush()});
 }
