@@ -128,7 +128,8 @@ input:focus,select:focus,textarea:focus{border-color:var(--lav);outline:none}
 .dayhead{font:600 15px var(--display);margin:12px 0 6px}
 .dayctl{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
 #schedBody{position:relative}
-@media (min-width:861px){#schedBody{max-height:max(420px,calc(100vh - 300px));overflow-y:auto;margin-right:-8px;padding-right:8px}} /* computer: keep the first column about one screen tall */
+@media (min-width:861px){#schedBody{max-height:max(420px,calc(100vh - 300px));overflow-y:auto;margin-right:-8px;padding-right:8px}
+  #schedBody .dayctl{position:sticky;top:0;z-index:2;background:var(--card);padding:2px 0 6px;margin-bottom:0}} /* computer: keep the first column about one screen tall */
 .skip{float:right;margin-left:6px;background:rgba(255,255,255,.6);font-size:11.5px;padding:1px 8px}
 .blk-acts{float:right;display:flex;gap:4px;margin-left:6px}
 .blk-acts .skip{float:none;margin:0}
@@ -1059,11 +1060,25 @@ function dayHtml(d,blended,quiet){
   h+=items.length?`<ul class="tl">${items.map(it=>itemHtml(it,it.k==='b'?bi++:0)).join('')}</ul>`:(v.all.length?'':blended&&!quiet?empty('Nothing on the calendar. A wide open day.',true):'<div class="meta">Nothing scheduled.</div>');
   return h;
 }
-let schedJump=true;
+let schedJump=true;   // jump to what's on now at the next draw (first draw, a view change, coming back to the page)
+let schedFollow=true; // keep following "now" on later draws, until you scroll the schedule yourself
+let schedSet=-1;      // where the last jump put the scroll, to tell our own scrolling from yours
+// Start the schedule at the current item (or the next one), with the earlier part of the day just above, a scroll away.
+function schedToNow(first){
+  const b=$('schedBody'),r=S.ui.range;if(!b)return;
+  const inner=b.scrollHeight>b.clientHeight+1; // computer: the schedule scrolls inside its card
+  const at=r==='tomorrow'?null:b.querySelector('.tl>li.now,.tl>li:not(.past)');
+  if(inner){
+    const bar=b.querySelector('.dayctl'),pad=(bar?bar.offsetHeight:0)+8; // leave room for the day's buttons, which stay pinned at the top
+    b.scrollTop=at?Math.max(0,at.offsetTop-pad):r==='tomorrow'?0:b.scrollHeight;schedSet=b.scrollTop;
+  }else if(first&&at&&document.body.dataset.tab==='schedule'&&matchMedia('(max-width:860px)').matches){ // phone: the page itself scrolls
+    const y=at.getBoundingClientRect().top+window.scrollY-96;if(y>0)window.scrollTo(0,y);
+  }
+}
 function renderSchedule(){
   const r=S.ui.range;
   $('schedFilters').innerHTML=
-    `<div class="pills"><span class="p-l">Show</span>${pill('range','today','Today',r==='today')}${pill('range','two','Today + tomorrow',r==='two')}${pill('range','tomorrow','Tomorrow',r==='tomorrow')}${pill('range','week','Next 7 days',r==='week')}<button type="button" class="icon-btn" data-act="settings" data-jump="blocks" style="margin-left:auto">Edit base blocks</button></div>
+    `<div class="pills"><span class="p-l">Show</span>${pill('range','today','Today',r==='today')}${pill('range','two','Today + tomorrow',r==='two')}${pill('range','tomorrow','Tomorrow',r==='tomorrow')}${pill('range','week','Next 7 days',r==='week')}<button type="button" class="icon-btn" data-act="schedNow" style="margin-left:auto" title="Scroll to what's on now">Now</button><button type="button" class="icon-btn" data-act="settings" data-jump="blocks">Edit base blocks</button></div>
      <div class="pills"><span class="p-l">Calendars</span>${shownCals().map(c=>pill('cal',c.id,c.name,!S.ui.hiddenCals.includes(c.id),`<span class="dot c-${calColor(c.id)}"></span>`)).join('')||'<span class="meta">none connected yet</span>'}</div>`;
   const t=pd(S.today);let h=S.eventsErr?`<div class="banner err">${esc(S.eventsErr)}</div>`:'';
   if(r==='today')h+=dayHtml(t,true);
@@ -1071,7 +1086,7 @@ function renderSchedule(){
   else for(let i=0,n=r==='two'?2:7;i<n;i++){const d=addDays(t,i);h+=`<div class="dayhead">${i===0?'Today':i===1&&n===2?'Tomorrow':fmtDay(d)}</div>`+dayHtml(d,true,n>2)}
   const b=$('schedBody');b.innerHTML=h;
   // On a computer the schedule scrolls inside its card. When it first draws, or you switch views, start it at what's on now.
-  if(schedJump){schedJump=false;const at=b.querySelector('.tl>li.now,.tl>li:not(.past)');b.scrollTop=at&&r!=='tomorrow'&&at.offsetTop+40>b.clientHeight?at.offsetTop-8:0}
+  if(schedJump){schedFollow=true;schedToNow(true);schedJump=false}else if(schedFollow&&!blockForm&&!blockPick)schedToNow(false);
   $('schedUpd').textContent=S.mode==='demo'?'Sample events':S.eventsAt?'Calendar as of '+fmtClock(S.eventsAt):'';
 }
 function renderMini(){
@@ -1377,7 +1392,7 @@ const ACT={
   saveCid(){LS.set('clientId',$('cidIn').value.trim());renderSettings();banner('')},
   refresh(el){refreshAll(el.dataset.what)},
   collapse(el){const i=S.ui.collapsed.indexOf(el.dataset.id);i<0?S.ui.collapsed.push(el.dataset.id):S.ui.collapsed.splice(i,1);saveUi();renderAll()},
-  tab(el){document.body.dataset.tab=el.dataset.tab;window.scrollTo(0,0);renderAll()},
+  tab(el){document.body.dataset.tab=el.dataset.tab;window.scrollTo(0,0);if(el.dataset.tab==='schedule')schedJump=true;renderAll()},
   go(el){document.body.dataset.tab=el.dataset.tab;const i=S.ui.collapsed.indexOf(el.dataset.to);if(i>=0)S.ui.collapsed.splice(i,1);if(el.dataset.to==='tasks'){allOpen=true;S.ui.status=el.dataset.status||'open';S.ui.cat='all';S.ui.due='any';saveUi()}renderAll();$(el.dataset.to).scrollIntoView({behavior:'smooth',block:'start'})},
   editFocus(){S.editFocus=true;renderTop();$('focusIn').focus()},
   useFocus(){S.focus[S.today]=suggestion();S.editFocus=false;save('Focus');renderTop()},
@@ -1403,6 +1418,7 @@ const ACT={
   unplace(el){const m=(S.settings.placed||{})[el.dataset.d];if(!m||!m[el.dataset.k])return;
     m[el.dataset.k]=m[el.dataset.k].filter(x=>x!==el.dataset.id);if(!m[el.dataset.k].length)delete m[el.dataset.k];afterDay()},
   range(el){S.ui.range=el.dataset.v;schedJump=true;saveUi();renderSchedule()},
+  schedNow(){schedJump=true;renderSchedule()},
   cal(el){const i=S.ui.hiddenCals.indexOf(el.dataset.v);i<0?S.ui.hiddenCals.push(el.dataset.v):S.ui.hiddenCals.splice(i,1);saveUi();renderSchedule();renderMini();renderStats()},
   newcat(el){S.ui.newCat=el.dataset.v;saveUi();document.querySelectorAll('#newCats .pill').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===S.ui.newCat)));newHint();$('newTitle').focus()},
   fcat(el){S.ui.cat=el.dataset.v;saveUi();renderTasks();newHint()},
@@ -1625,6 +1641,8 @@ function boot(){
   setInterval(()=>{if(!document.hidden)refreshAll()},5*60000); // every 5 minutes
   let last=Date.now();
   document.addEventListener('visibilitychange',()=>{if(document.hidden)return;autoRenew();if(Date.now()-last>60000){last=Date.now();if(tokenOk())refreshAll()}});
+  $('schedBody').addEventListener('scroll',()=>{if(Math.abs($('schedBody').scrollTop-schedSet)>3)schedFollow=false},{passive:true});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){schedJump=true;renderSchedule()}});
   refreshSbq(); // SBQ planner card: check with Trello as the page opens
   window.addEventListener('storage',e=>{if(e.key&&e.key.indexOf('ts_')===0){renderPlanner();renderMini();renderTasks()}}); // planner open in another tab: update live
   window.addEventListener('beforeunload',()=>{if(dirty.size&&tokenOk())flush()});
