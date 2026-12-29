@@ -66,6 +66,11 @@ a{color:var(--pink-d)}
 .stat b{font:600 22px var(--display)}
 .stat .s-l{font-weight:700}
 .stat .s-x{font-size:12.5px;color:var(--muted);margin-left:auto;text-align:right}
+.stat.cook{flex:2 1 300px;color:inherit;text-decoration:none}
+.cook .s-k{font-size:12.5px;color:var(--muted);white-space:nowrap}
+.cook .s-l{min-width:0;overflow-wrap:anywhere}
+.cook .dishes{display:flex;flex-direction:column;gap:6px;min-width:0}
+.cook .dishes a{color:inherit}
 .meter{height:6px;border-radius:6px;background:var(--t-pink);overflow:hidden;flex:0 0 56px;align-self:center}
 .meter i{display:block;height:100%;background:var(--pink);border-radius:6px}
 
@@ -484,7 +489,7 @@ const TR=[
 const S={
   mode:LS.get('mode','demo'), today:ymd(new Date()),
   tasks:[],notes:[],log:{},focus:{},settings:DEFAULTS(),
-  calendars:[],events:[],eventsAt:0,eventsErr:'',dataAt:0,dataErr:'',
+  calendars:[],events:[],meals:[],eventsAt:0,eventsErr:'',dataAt:0,dataErr:'',
   ui:Object.assign({cat:'all',status:'open',due:'any',effort:'all',range:'two',hiddenCals:[],noteType:'all',trackRange:'week',collapsed:[],cap:'note'},LS.get('ui',{})),
   openTask:null,editFocus:false,trackDate:ymd(new Date())
 };
@@ -588,11 +593,11 @@ function onToken(r){
   const need=SCOPES.split(' ');
   if(!google.accounts.oauth2.hasGrantedAllScopes(r,...need)){banner('Both boxes need to be ticked on the Google screen (view calendar, and manage the dashboard\'s own file). Tap Connect to try again.','err');return}
   token={access_token:r.access_token,exp:Date.now()+(Number(r.expires_in||3600)-90)*1000};LS.set('token',token);
-  if(S.mode!=='google'){S.mode='google';LS.set('mode','google');dirty.clear();LS.set('dirty',[]);loadCache();S.events=LS.get('events',[]);S.calendars=LS.get('cals',[])}
+  if(S.mode!=='google'){S.mode='google';LS.set('mode','google');dirty.clear();LS.set('dirty',[]);loadCache();S.events=LS.get('events',[]);S.meals=LS.get('meals',[]);S.calendars=LS.get('cals',[])}
   banner('');renderAll();refreshAll();
 }
 function disconnect(){
-  token=null;LS.del('token');S.mode='demo';LS.set('mode','demo');S.events=[];S.calendars=[];
+  token=null;LS.del('token');S.mode='demo';LS.set('mode','demo');S.events=[];S.meals=[];S.calendars=[];
   loadCache();demoCalendar();renderAll();renderSettings();
 }
 async function gfetch(url,opt={}){
@@ -664,7 +669,15 @@ function normEvent(it,calId){
   return {id:it.id,title:it.summary||'(busy)',start:+st,end:+en,allDay,calId,link:/^https:\/\//.test(it.htmlLink||'')?it.htmlLink:'',where:it.location||''};
 }
 const calOn=c=>c.id in S.settings.calendars?!!S.settings.calendars[c.id]:c.selected;
-const shownCals=()=>S.calendars.filter(calOn);
+// The meal plan calendar (a Plan to Eat feed added to Google Calendar) goes to the summary bar, never the schedule.
+const isMealCal=c=>/^\s*(pte meal plan|plan to eat)/i.test(c.name);
+const shownCals=()=>S.calendars.filter(c=>!isMealCal(c)&&calOn(c));
+function normMeal(it){
+  const e=normEvent(it,'');if(!e)return null;
+  const m=String(it.description||'').match(/https:\/\/(?:[a-z0-9-]+\.)?plantoeat\.com\/[^\s"'<>]*/i);
+  return {title:e.title,start:e.start,end:e.end,url:m?m[0]:''};
+}
+function mealsOn(d){const a=+sod(d),z=a+864e5;return S.meals.filter(m=>m.start<z&&m.end>a)}
 const calColor=id=>{const i=shownCals().findIndex(c=>c.id===id);return COLORS[(i<0?0:i)%COLORS.length]};
 async function loadCalendar(){
   try{
@@ -673,11 +686,16 @@ async function loadCalendar(){
       .sort((a,b)=>(b.primary-a.primary)||a.name.localeCompare(b.name));
     const me=S.calendars.find(c=>c.primary);if(me&&/@/.test(me.id))LS.set('hint',me.id); // lets Google skip the account chooser when renewing
     const t0=sod(new Date()),t1=addDays(t0,8);let failed=[];
-    const res=await Promise.all(shownCals().map(c=>gfetch(`${CAL}/calendars/${encodeURIComponent(c.id)}/events?singleEvents=true&orderBy=startTime&maxResults=250&timeMin=${encodeURIComponent(t0.toISOString())}&timeMax=${encodeURIComponent(t1.toISOString())}`)
+    const getEvents=c=>gfetch(`${CAL}/calendars/${encodeURIComponent(c.id)}/events?singleEvents=true&orderBy=startTime&maxResults=250&timeMin=${encodeURIComponent(t0.toISOString())}&timeMax=${encodeURIComponent(t1.toISOString())}`);
+    const mealCals=S.calendars.filter(isMealCal);
+    const mealJob=Promise.all(mealCals.map(c=>getEvents(c).then(r=>(r.items||[]).map(normMeal).filter(Boolean))))
+      .catch(e=>{if(e instanceof AuthErr)throw e;return null}); // on a failure keep the last known meals
+    const res=await Promise.all(shownCals().map(c=>getEvents(c)
       .then(r=>(r.items||[]).map(it=>normEvent(it,c.id)).filter(Boolean)).catch(e=>{if(e instanceof AuthErr)throw e;failed.push(c.name);return null})));
     // keep last-known events for any calendar that failed, never blank them out
     const keep=S.events.filter(e=>shownCals().some((c,i)=>c.id===e.calId&&res[i]===null));
     S.events=res.filter(Boolean).flat().concat(keep);
+    const meals=await mealJob;if(meals){S.meals=meals.flat();LS.set('meals',S.meals)}
     S.eventsErr=failed.length?'Could not refresh: '+failed.join(', ')+'. Showing the last known events for those.':'';
     if(!failed.length)S.eventsAt=Date.now();
     LS.set('events',S.events);LS.set('cals',S.calendars);LS.set('eventsAt',S.eventsAt);
@@ -957,6 +975,13 @@ function renderEnergy(){
   $('energy').innerHTML=`<div class="pills"><span class="p-l">Energy</span>${grp('enAm','Morning',enClean(l.energy_am))}${grp('enPm','Afternoon',enClean(l.energy_pm))}</div>`
     +(lowDay(S.today)?`<div class="meta" style="margin-top:4px">Low-energy day: seated tasks only, brushing once counts, water goal ${waterGoal(S.today)}. Change it any time.</div>`:'');
 }
+// "Cooking today" in the summary bar: one dish makes the whole tile the recipe link; with more, each name is its own link.
+function cookHtml(){
+  const m=mealsOn(pd(S.today));if(!m.length)return '';
+  const k='<span class="s-k">Cooking today:</span>',ext='target="_blank" rel="noopener"';
+  if(m.length===1&&m[0].url)return `<a class="stat cook" href="${esc(m[0].url)}" ${ext}>${k}<span class="s-l">${esc(m[0].title)}</span><span class="s-x">recipe ↗</span></a>`;
+  return `<div class="stat cook">${k}<span class="dishes s-l">${m.map(x=>x.url?`<a href="${esc(x.url)}" ${ext}>${esc(x.title)} ↗</a>`:`<span>${esc(x.title)}</span>`).join('')}</span></div>`;
+}
 function renderStats(){
   const open=S.tasks.filter(t=>!t.done),pins=S.settings.sbqPins||{},doneToday=S.tasks.filter(t=>t.done&&t.completed===S.today).length+Object.keys(pins).filter(k=>pins[k].done===S.today).length;
   const today=pd(S.today),timed=eventsOn(today).filter(e=>!e.allDay),next=timed.find(e=>e.start>Date.now());
@@ -964,7 +989,7 @@ function renderStats(){
   $('stats').innerHTML=
     `<button class="stat" data-act="go" data-to="tasks" data-tab="tasks" data-status="done"><b>${doneToday}</b><span class="s-l">task${doneToday===1?'':'s'} done today</span><span class="s-x">${open.length} still open</span></button>
      <button class="stat" data-act="go" data-to="sched" data-tab="schedule"><b>${timed.length}</b><span class="s-l">meeting${timed.length===1?'':'s'} today</span><span class="s-x">${next?'next at '+fmtClock(next.start):timed.length?'all done for today':'clear calendar'}</span></button>
-     <button class="stat" data-act="go" data-to="track" data-tab="today"><b>${pct}%</b><span class="s-l">habits this week</span><span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></button>`;
+     <button class="stat" data-act="go" data-to="track" data-tab="today"><b>${pct}%</b><span class="s-l">habits this week</span><span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></button>`+cookHtml();
 }
 
 /* ===================== render: schedule ===================== */
@@ -1328,7 +1353,8 @@ function renderSettings(){
   <h3>Greeting</h3>
   <div class="srow"><label>Your name <input type="text" data-chg="name" value="${esc(s.name||'')}" placeholder="Leave blank for no name"></label></div>
   <h3>Calendars to show</h3>
-  ${S.calendars.length?S.calendars.map(c=>`<div class="srow"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-chg="calOn" data-id="${esc(c.id)}" ${calOn(c)?'checked':''}> ${esc(c.name)}${c.primary?' <span class="meta">(main)</span>':''}</label></div>`).join(''):'<p>Connect Google to choose calendars.</p>'}
+  ${S.calendars.length?S.calendars.filter(c=>!isMealCal(c)).map(c=>`<div class="srow"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-chg="calOn" data-id="${esc(c.id)}" ${calOn(c)?'checked':''}> ${esc(c.name)}${c.primary?' <span class="meta">(main)</span>':''}</label></div>`).join(''):'<p>Connect Google to choose calendars.</p>'}
+  ${S.calendars.filter(isMealCal).map(c=>`<p class="meta">${esc(c.name)} shows in the summary bar as "Cooking today", not on the schedule.</p>`).join('')}
   <h3>Daily goals</h3>
   <div class="srow"><label>Water glasses <input type="number" min="1" max="20" style="width:70px" data-chg="goal" data-f="water" value="${goals().water}"></label>
     <label>Walks <input type="number" min="1" max="10" style="width:70px" data-chg="goal" data-f="walks" value="${goals().walks}"></label>
@@ -1609,6 +1635,7 @@ function demoCalendar(){
   S.events=[ev('a','Team stand-up',0,8,30,45,'me'),ev('b','Design review',0,11,0,30,'me'),ev('c','Project check-in',0,15,30,60,'me'),ev('d','Piano lesson',0,16,30,45,'claire'),
     ev('e','Pattern testers call',0,19,0,45,'sbq'),ev('f','1:1 with manager',1,9,0,30,'me'),ev('g','Newsletter goes out',1,12,0,15,'sbq'),ev('h','Dentist',2,14,0,60,'claire'),ev('i','Sprint planning',3,10,0,90,'me'),
     {id:'j',title:'Early dismissal',start:at(1,0,0),end:at(2,0,0),allDay:true,calId:'claire',link:'',where:''}];
+  S.meals=[{title:'Sheet pan chicken and vegetables',start:+t,end:at(1,0,0),url:''}];
   S.eventsAt=Date.now();S.eventsErr='';
 }
 function seedDemo(){
@@ -1626,7 +1653,7 @@ function seedDemo(){
 /* ===================== boot ===================== */
 function boot(){
   loadCache();
-  if(S.mode==='google'){S.events=LS.get('events',[]);S.calendars=LS.get('cals',[]);S.eventsAt=LS.get('eventsAt',0)}else demoCalendar();
+  if(S.mode==='google'){S.events=LS.get('events',[]);S.meals=LS.get('meals',[]);S.calendars=LS.get('cals',[]);S.eventsAt=LS.get('eventsAt',0)}else demoCalendar();
   renderTaskForm();renderAll();
   if(S.mode==='google'){
     if(tokenOk())refreshAll();
