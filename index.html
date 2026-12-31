@@ -267,7 +267,12 @@ button.eff:hover{border-color:var(--lav)}
 .note{background:#FFFDFE;border:1px solid var(--rule);border-radius:12px;padding:7px 10px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
 .note .n-t{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
 .note .n-a{display:flex;gap:4px;margin-left:auto}
-#planner .task .row{cursor:default}
+/* planner rows: title and star on the first line, project, effort and date together underneath, so a long title gets the card's width */
+#planner .tasklist{gap:6px}
+#planner .task .row{cursor:default;row-gap:4px;padding:8px 10px}
+#planner .task .row>*{order:2}
+#planner .task .row>.t-title{order:0;flex-basis:calc(100% - 48px)}
+#planner .task .row>.star{order:1}
 
 /* ---------- settings ---------- */
 #settings{position:fixed;inset:0 0 0 auto;width:min(480px,100%);background:var(--card);border-left:1px solid var(--rule);padding:18px;overflow:auto;z-index:20;box-shadow:-8px 0 30px rgba(64,62,82,.08)}
