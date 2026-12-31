@@ -983,8 +983,9 @@ function renderEnergy(){
 }
 // "Cooking today" in the summary bar: one dish makes the whole tile the recipe link; with more, each name is its own link.
 function cookHtml(){
-  const m=mealsOn(pd(S.today));if(!m.length)return '';
-  const k='<span class="s-k">Cooking today:</span>',ext='target="_blank" rel="noopener"';
+  const m=mealsOn(pd(S.today)),k='<span class="s-k">Cooking today:</span>',ext='target="_blank" rel="noopener"';
+  // empty day: say so, but only with a meal calendar connected whose meals have loaded at least once
+  if(!m.length)return S.calendars.some(isMealCal)&&LS.get('meals',null)?`<div class="stat cook">${k}<span class="s-l">Nothing planned</span></div>`:'';
   if(m.length===1&&m[0].url)return `<a class="stat cook" href="${esc(m[0].url)}" ${ext}>${k}<span class="s-l">${esc(m[0].title)}</span><span class="s-x">recipe ↗</span></a>`;
   return `<div class="stat cook">${k}<span class="dishes s-l">${m.map(x=>x.url?`<a href="${esc(x.url)}" ${ext}>${esc(x.title)} ↗</a>`:`<span>${esc(x.title)}</span>`).join('')}</span></div>`;
 }
