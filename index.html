@@ -823,8 +823,9 @@ const pickItem=(id,d)=>isRun(id)?runItem(id,d||S.today):isSbq(id)?sbqItem(id):S.
 const picks=()=>pickIds(S.today).map(id=>pickItem(id)).filter(Boolean);
 let runPlan=null; // {k, sel:[ids]}: the run being planned or edited
 function runCandidates(k){ // open tasks tagged for this kind of run, plus whatever is already in today's run
-  const cur=runIds(S.today,k);
-  const mine=S.tasks.filter(t=>!t.done&&(effOf(t)===k||cur.includes(t.id))).sort(taskSort).map(t=>({id:t.id,title:t.title,category:t.category}));
+  const cur=runIds(S.today,k),soon=ymd(addDays(pd(S.today),7)); // an errand run only offers what is overdue or due within 7 days
+  const fits=t=>effOf(t)===k&&(k!=='out'||(!!t.due&&t.due<=soon));
+  const mine=S.tasks.filter(t=>!t.done&&(fits(t)||cur.includes(t.id))).sort(taskSort).map(t=>({id:t.id,title:t.title,category:t.category}));
   const sbq=(plannerTasks()||[]).map(t=>({id:SBQ+t.id,title:t.name,category:'SBQ planner'})).filter(t=>effOf(t)===k||cur.includes(t.id));
   return mine.concat(sbq);
 }
@@ -832,7 +833,7 @@ const runListHtml=(t,ctl)=>`<ul class="runlist">${t.items.map(x=>`<li class="${x
 function runPlanHtml(k){
   const c=runCandidates(k),sel=runPlan.sel,has=runIds(S.today,k).length>0,n=c.filter(t=>sel.includes(t.id)).length;
   return `<div class="runplan"><div class="sub" style="margin-top:0">${RUN_T[k]}: untick anything that is not for this trip</div>
-    <ul class="runlist">${c.map(t=>`<li><label><input type="checkbox" data-chg="runSel" data-id="${esc(t.id)}" ${sel.includes(t.id)?'checked':''}><span>${esc(t.title)} <span class="meta">${esc(t.category)}</span></span></label></li>`).join('')||`<li class="meta">No open tasks are tagged ${k} yet.</li>`}</ul>
+    <ul class="runlist">${c.map(t=>`<li><label><input type="checkbox" data-chg="runSel" data-id="${esc(t.id)}" ${sel.includes(t.id)?'checked':''}><span>${esc(t.title)} <span class="meta">${esc(t.category)}</span></span></label></li>`).join('')||`<li class="meta">${k==='out'?'No errands are overdue or due soon.':'No open tasks are tagged up yet.'}</li>`}</ul>
     <div class="pills"><button type="button" class="btn sm primary" data-act="runSave" ${n?'':'disabled'}>${has?'Save':'Start'} (${n})</button><button type="button" class="icon-btn" data-act="runCancel">Cancel</button>${has?`<button type="button" class="icon-btn" data-act="runClear" data-k="${k}">Remove this run</button>`:''}</div>
     <span class="meta">The run counts as one of your three priorities, however many tasks are in it.</span></div>`;
 }
@@ -846,7 +847,7 @@ function runBitsHtml(){
       h+=`<div class="prio-note"><span class="meta"><b>${RUN_T[k]}</b>, ${t.items.filter(x=>x.done).length} of ${t.items.length} done. ${full?'Your top three are full: take one off, or put the run in a time block.':'Not in your priorities.'}</span>${full?'':`<button type="button" class="btn sm" data-act="pick" data-id="${RUN+k}">Add to priorities</button>`}<button type="button" class="icon-btn" data-act="runEdit" data-k="${k}">Edit</button></div>`;return}
     if(lowNow())return; // a Low day offers seated tasks only
     const n=runCandidates(k).length;
-    if(n>1)h+=`<div class="prio-note"><button type="button" class="btn sm" data-act="runStart" data-k="${k}">${RUN_PLAN[k]}</button><span class="meta">${n} tasks tagged ${k}</span></div>`;
+    if(n>1)h+=`<div class="prio-note"><button type="button" class="btn sm" data-act="runStart" data-k="${k}">${RUN_PLAN[k]}</button><span class="meta">${n} ${k==='out'?'errands overdue or due soon':'tasks tagged up'}</span></div>`;
   });
   return h;
 }
