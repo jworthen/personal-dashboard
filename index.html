@@ -268,7 +268,8 @@ button.eff:hover{border-color:var(--lav)}
 .note .n-t{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
 .note .n-a{display:flex;gap:4px;margin-left:auto}
 /* planner rows: title and star on the first line, project, effort and date together underneath, so a long title gets the card's width */
-#planner .tasklist{gap:6px}
+#planner .tasklist{gap:10px}
+#plannerBody>.pills+.tasklist{margin-top:12px}
 #planner .task .row{cursor:default;row-gap:4px;padding:8px 10px}
 #planner .task .row>*{order:2}
 #planner .task .row>.t-title{order:0;flex-basis:calc(100% - 48px)}
